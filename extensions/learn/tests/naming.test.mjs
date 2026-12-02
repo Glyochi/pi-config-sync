@@ -11,7 +11,7 @@ test("all toolkit commands, tools, and the extension package share the learn pre
 	const f = await load(); t.after(f.close);
 	assert.equal(basename(root), "learn");
 	assert.deepEqual([...f.extension.commands.keys()].sort(), ["learn-doctor", "learn-log", "learn-unlog"]);
-	assert.deepEqual([...f.extension.tools.keys()].sort(), ["learn_checkpoint", "learn_quiz", "learn_status"]);
+	assert.deepEqual([...f.extension.tools.keys()].sort(), ["learn_checkpoint", "learn_edit_mermaid", "learn_edit_svg", "learn_quiz", "learn_render_mermaid", "learn_render_svg", "learn_status", "learn_write_mermaid", "learn_write_svg"]);
 	for (const { definition } of f.extension.tools.values()) assert.ok(definition.label.startsWith("Learn "));
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
@@ -40,16 +40,18 @@ test("prefixed skills are discoverable under matching directories and remain opt
 	}
 });
 
-test("maker tool registrations match the prefixed agent allowlists and prompts", async (t) => {
+test("the main agent directly owns both prefixed visual tool sets without delegation guidance", async (t) => {
+	const f = await load(); t.after(f.close);
 	for (const kind of ["mermaid", "svg"]) {
-		const f = await load(`visual-tools/${kind}.ts`); t.after(f.close);
-		const tools = [...f.extension.tools.keys()];
-		assert.deepEqual(tools, [`learn_write_${kind}`, `learn_edit_${kind}`, `learn_render_${kind}`]);
-		const agent = readFileSync(join(agentDir, "agents", "learn", `${kind}-maker.md`), "utf8");
-		assert.match(agent, /^package: learn$/m);
-		assert.deepEqual(/^tools: (.+)$/m.exec(agent)[1].split(", "), [...tools, "read"]);
-		assert.deepEqual(/^mutationTools: (.+)$/m.exec(agent)[1].split(", "), tools);
-		assert.doesNotMatch(agent, /\b(?:write|edit|render)_(?:mermaid|svg)\b/);
+		for (const verb of ["write", "edit", "render"]) {
+			const tool = f.tool(`learn_${verb}_${kind}`);
+			assert.equal(tool.executionMode, "sequential");
+			assert.doesNotMatch(tool.description, /child|subagent/);
+		}
+	}
+	for (const name of ["learn-teach", "learn-visualize"]) {
+		const skill = readFileSync(join(agentDir, "skills", name, "SKILL.md"), "utf8");
+		assert.doesNotMatch(skill, /learn\.researcher|maker subagent|subagents_enable|subagent\(/);
 	}
 });
 

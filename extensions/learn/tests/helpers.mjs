@@ -18,7 +18,9 @@ export const temporary = () => mkdtempSync(join(tmpdir(), "pi-learn-test-"));
 
 export async function load(source = "index.ts") {
 	const cwd = temporary();
+	const events = sdk.createEventBus();
 	const loader = new sdk.DefaultResourceLoader({
+		eventBus: events,
 		cwd, agentDir: join(cwd, "agent"), settingsManager: sdk.SettingsManager.inMemory({ packages: [] }),
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 		additionalExtensionPaths: [join(root, source)],
@@ -38,7 +40,7 @@ export async function load(source = "index.ts") {
 		ui: { notify: (...args) => notices.push(args), setStatus() {}, onTerminalInput: () => () => {} },
 	};
 	return {
-		ctx, branch, notices, extension, loaded,
+		ctx, branch, notices, extension, loaded, events,
 		tool: (name) => extension.tools.get(name).definition,
 		command: (name, args) => extension.commands.get(name).handler(args, ctx),
 		emit: async (name, event = {}) => { for (const handler of extension.handlers.get(name) ?? []) await handler({ type: name, ...event }, ctx); },

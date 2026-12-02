@@ -1,6 +1,7 @@
 ---
 name: map
 description: Explore a repository through a user-directed Entity/DataType map, scenario flows, or both.
+disable-model-invocation: true
 ---
 
 # Map

@@ -7,7 +7,7 @@ import { accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { artifactPath, assertCanMutate } from "../policy.ts";
+import { artifactPath } from "../policy.ts";
 
 export const MMDC = fileURLToPath(new URL("../node_modules/.bin/mmdc", import.meta.url));
 
@@ -66,7 +66,7 @@ export function run(command: string, args: string[], cwd: string, signal?: Abort
 	});
 }
 
-/** State belongs to one extension factory, not one process (foreground children share a PID). */
+/** Each registration owns a preview workspace, cleaned when its session shuts down. */
 export function registerVisualTools(pi: ExtensionAPI, kind: "mermaid" | "svg"): void {
 	let workDir: string | undefined;
 	const bodyName = kind === "svg" ? "diagram.svg" : "diagram.mmd";
@@ -76,15 +76,18 @@ export function registerVisualTools(pi: ExtensionAPI, kind: "mermaid" | "svg"): 
 		workDir ??= mkdtempSync(join(tmpdir(), `pi-learn-${kind}-`));
 		return join(workDir, bodyName);
 	};
-	const mutation = { executionMode: "sequential" as const, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
+	const mutation = {
+		executionMode: "sequential" as const,
+		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+		promptGuidelines: ["Use these tools only for an explicitly requested lesson visual or standalone visualization. Render and visually inspect the PNG before publishing."],
+	};
 	const result = (message: string) => ({ content: [{ type: "text" as const, text: message }], details: { ok: true } });
 
 	pi.registerTool({
 		...mutation, name: `learn_write_${kind}`, label: `Learn write ${kind}`,
-		description: `Write complete ${kind} source to this child's managed temporary file. Does not render. Use learn_edit_${kind} for a small change, then learn_render_${kind} to inspect the PNG.`,
+		description: `Write complete ${kind} source to this session's managed temporary file. Does not render. Use learn_edit_${kind} for a small change, then learn_render_${kind} to inspect the PNG.`,
 		parameters: Type.Object({ source: Type.String({ minLength: 1, maxLength: 100_000 }) }),
-		async execute(_id, params, signal, _onUpdate, ctx) {
-			assertCanMutate(ctx);
+		async execute(_id, params, signal, _onUpdate, _ctx) {
 			if (signal?.aborted) throw new Error("Cancelled");
 			const source = validateSource(kind, params.source);
 			const file = bodyPath();
@@ -93,10 +96,9 @@ export function registerVisualTools(pi: ExtensionAPI, kind: "mermaid" | "svg"): 
 	});
 	pi.registerTool({
 		...mutation, name: `learn_edit_${kind}`, label: `Learn edit ${kind}`,
-		description: `Replace old_text exactly once in this child's managed ${kind} source. Call learn_write_${kind} first; this does not render.`,
+		description: `Replace old_text exactly once in this session's managed ${kind} source. Call learn_write_${kind} first; this does not render.`,
 		parameters: Type.Object({ old_text: Type.String({ minLength: 1 }), new_text: Type.String() }),
-		async execute(_id, params, signal, _onUpdate, ctx) {
-			assertCanMutate(ctx);
+		async execute(_id, params, signal, _onUpdate, _ctx) {
 			if (signal?.aborted) throw new Error("Cancelled");
 			if (!workDir) throw new Error(`Call learn_write_${kind} first.`);
 			const file = bodyPath();
@@ -112,7 +114,6 @@ export function registerVisualTools(pi: ExtensionAPI, kind: "mermaid" | "svg"): 
 		description: `Render the managed ${kind} source to PNG and return the image for visual inspection. Omit save_as for a temporary preview. After verifying it, publish with save_as (topic slug) and output_dir (absolute <linked-note-directory>/viz from learn_status, or default <cwd>/viz). Return the published filename/path only after LOOKING at it.`,
 		parameters: Type.Object({ save_as: Type.Optional(Type.String({ minLength: 1 })), output_dir: Type.Optional(Type.String({ minLength: 1 })) }),
 		async execute(_id, params, signal, _onUpdate, ctx) {
-			assertCanMutate(ctx);
 			if (!workDir) throw new Error(`Call learn_write_${kind} first.`);
 			const file = bodyPath();
 			return withFileMutationQueue(file, async () => {

@@ -1,79 +1,43 @@
 ---
 name: learn-visualize
-description: "Create a verified Mermaid/SVG visual during an explicitly requested lesson, using the existing pi-subagents makers and embedding the resulting PNG in Obsidian. Used from the learn-teach skill or explicitly with /skill:learn-visualize."
+description: "Directly author, render, and visually verify a Mermaid/SVG illustration for an explicitly requested lesson or standalone visual, then embed the PNG in Obsidian."
 disable-model-invocation: true
 ---
 
 # Visualize
 
-A picture earns its place only when it shows something words can't — shape, structure, direction, relationship, geometry. This skill produces ONE such picture, guarantees it is **correct** (the maker renders it and looks at it before returning), and drops it into the lesson so it renders inline in the Obsidian note linked with `/learn-log`.
+Create one useful picture yourself with the managed visual tools. There are no maker agents. A visual earns its place when it shows structure, relationships, shape, direction, or geometry better than prose. Do not create decorative diagrams that merely repeat a sentence.
 
-You are the **creative director**. You decide the exact idea and distill it to its fewest carrying elements. A **maker subagent** does the authoring, rendering, visual verification, and saving, then returns a filename. You embed that filename in your reply.
+## Choose the representation
 
-## When to visualize (and when not to)
+- **Mermaid:** dependency graphs, flowcharts, sequence/state/ER/class diagrams, trees, mindmaps, and timelines.
+- **SVG:** precise spatial/geometric placement, number lines, vectors, plots, and physical arrangements.
 
-This teaching system builds a **dependency graph in the learner's head** — axioms at the root, derived facts hanging off them. A visual is powerful exactly when it makes that structure (or a geometry) visible. Reach for one when:
+Call `learn_status` first. Use its absolute `outputDirectory` for publication: `<linked-note-directory>/viz`, or `<cwd>/viz` without a linked note. Only assume Obsidian can see an output when it is inside the mounted vault. Do not create or link notes silently.
 
-- The idea is a **structure or relationship**: dependencies, a system with parts and arrows, a flow/pipeline, a sequence of exchanges, a state machine, a tree/hierarchy, a comparison, a containment (what's inside vs outside).
-- The idea is **spatial or geometric**: coordinate geometry, a number line, vectors, a function's shape, a physical arrangement.
+## One idea, fewest elements
 
-Do NOT visualize when prose or a single equation already carries it. A decorative diagram that just restates the sentence next to it adds noise and a chance to be wrong. When in doubt, don't — a missing visual is cheaper than a false one.
+Distill the concept before drawing. Remove anything that does not carry the idea. Aim for roughly 5–7 elements or fewer, short labels, and generous spacing. Preserve the requested meaning rather than filling space with invented detail. For a lesson dependency graph, distinguish foundations from derived ideas and check arrow directions.
 
-## Choose the maker
+## Direct render-and-inspect loop
 
-Two makers, discovered globally from `~/.pi/agent/agents/learn/` by the installed `pi-subagents`. Check `learn_status` first and pass its absolute `outputDirectory` in the brief so published PNGs live inside the linked note's vault. If there is no linked note, output defaults to `<cwd>/viz`; only assume Obsidian can see it when cwd is inside the mounted vault. If `learn_status.fileWritesPaused` is true (Plan mode), do not launch a maker or write artifacts; ask the user to choose `/ask` or `/build` first. Otherwise this skill authorizes these bounded maker delegations only for the requested visual; enable `subagents_enable` if needed and check capabilities before launch.
+1. Write source with `learn_write_mermaid({ source })` or `learn_write_svg({ source })`. SVG must be self-contained: no scripts, external resources, entities, or foreignObject. Choose its coordinates deliberately.
+2. Render a temporary preview with `learn_render_mermaid({})` or `learn_render_svg({})`.
+3. **Look at the returned PNG.** Rendering success proves syntax, not meaning or readability. Check every arrow/dependency, label, coordinate, angle, proportion, overlap, and clipped edge against the requested concept.
+4. Correct with `learn_edit_mermaid({ old_text, new_text })` or `learn_edit_svg({ old_text, new_text })` and re-render until correct and legible. `old_text` must match exactly once. Simplify rather than cramming.
+5. Publish only after inspection, using the matching render tool with `{ save_as: "short-topic-slug", output_dir: "<absolute outputDirectory>" }`. Inspect the published PNG too; if the inline display is unclear, use `read` on the returned path. Never claim an uninspected image was verified.
+6. Use the unique returned filename/path. If the tools or dependencies are unavailable, report the limitation; do not fabricate a rendered result. An unsuitable visual may be omitted instead of published.
 
-- **`learn.mermaid-maker`** — structural/relational visuals: dependency graphs, flowcharts, sequence/state/ER/class diagrams, trees, mindmaps, timelines. This is the default and fits the dependency-graph pedagogy directly.
-- **`learn.svg-maker`** — spatial/geometric visuals Mermaid can't lay out: exact coordinates, geometry figures, number lines, vectors, plots, custom shapes.
+Each kind has its own session-scoped temporary source. Previews are cleaned on session shutdown; published PNGs remain. The tools preserve source/output safeguards, cancellation, and renderer deadlines. Native session changes do not authorize edits to notes or generated regions outside the requested scope.
 
-Rule of thumb: if it's *nodes-and-edges / relationships*, use mermaid-maker. If it's *positions-and-shapes / geometry*, use svg-maker.
+## Embed
 
-## Brief the maker well: one idea, fewest elements
+For a linked Obsidian lesson, put the exact published filename in the reply:
 
-The most common failure is **cramming** — every extra label makes the picture harder to read AND harder to lay out correctly. Before briefing, prune to the fewest elements that carry the idea, and for each ask: *"if I delete this, is the idea still clear?"* If yes, delete it.
-
-Give the maker the concept AND the concrete elements you want — not a vague topic, and not a long checklist.
-
-- BAD: "make a diagram about how TCP works"
-- GOOD: "graph TD: a node 'packet' at the top; arrows down to 'ordering' and 'retransmit on loss'; both arrows down into 'reliable stream'. No title. Show that reliability is built FROM packets, not alongside them."
-
-Keep the idea intact but trust the maker to compose; if your brief lists more than ~5–7 elements, cut it first.
-
-## Invoke
-
-Dispatch the maker with the `subagent` tool:
-
-```
-subagent({ agent: "learn.mermaid-maker", task: "<minimal brief, verification criteria, absolute outputDirectory>", async: true })
-```
-```
-subagent({ agent: "learn.svg-maker", task: "<minimal brief, verification criteria, absolute outputDirectory>", async: true })
+```markdown
+![[viz-<topic>-<unique-id>.png|500]]
 ```
 
-The maker owns its own purpose-built tools (`learn_write_*`/`learn_edit_*`/`learn_render_*`) — it authors the source, renders it to a PNG, **looks at the PNG and iterates until it is correct and clean**, publishes it into the vault with a unique filename, and returns:
+The explicit conversation logger mirrors this text; Obsidian resolves the filename inside the vault. For an unlinked standalone visual, report the published path. Introduce the idea briefly and let the picture carry it.
 
-```
-RESULT:
-filename: viz-<slug>-<timestamp>.png
-path: <outputDirectory>/viz-<slug>-<unique-id>.png
-```
-
-If it returns `RESULT: NONE`, it couldn't make a correct picture of the brief — simplify or rethink, or decide the visual isn't worth it. Never hand-author or fake a diagram yourself; correctness depends on the maker's render-and-inspect loop.
-
-## Embed it in the lesson
-
-Put the embed directly in your teaching reply, using Obsidian's wikilink embed with the returned **filename** (not the full path) and a display width:
-
-```
-![[viz-<slug>-<timestamp>.png|500]]
-```
-
-That's all. The `learn` extension's logger mirrors your reply text verbatim into the linked `.md`, and Obsidian resolves the embed by filename anywhere in the vault (the maker saves into the supplied `outputDirectory` beside the linked note, which must be inside the mounted vault) — so it renders inline in the lesson automatically. Width `|500` is a good default; use larger for dense diagrams. Introduce the visual in a sentence, then let it carry the idea — don't narrate every element back in prose.
-
-## Why this is reliable
-
-- The maker never returns a picture it hasn't **looked at**, so "renders fine but says something false" is caught before it reaches the learner.
-- PNG embed means **what the maker verified is pixel-identical to what the learner sees** — no re-render drift.
-- Unique filenames keep Obsidian's by-filename embed resolution unambiguous.
-
-> Makers load child-only tool extensions explicitly; no second subagent package or global maker tools are installed. Mermaid uses the locked `@mermaid-js/mermaid-cli` and Linux Chromium; SVG uses `rsvg-convert`. If dependencies are missing, report it instead of faking an image. You direct the maker and embed the returned filename after it has inspected the PNG.
+Mermaid uses the locked CLI plus system Chromium. SVG uses `rsvg-convert`. These renderer processes are not delegated LLM agents. Visual verification is your responsibility, not a promise of infallibility from the renderer.

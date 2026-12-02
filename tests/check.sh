@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PI_CODING_AGENT_DIR="$ROOT"
+export PI_OFFLINE=1
+# SDK/fixture runs only: no prompts, provider/API calls, package installs, or Git sync.
+node --experimental-strip-types --test \
+	"$ROOT"/tests/*.test.mjs \
+	"$ROOT"/extensions/permissions/tests/*.test.ts \
+	"$ROOT"/extensions/permissions/tests/*.test.mjs \
+	"$ROOT"/extensions/chatbox-status/tests/*.test.ts \
+	"$ROOT"/extensions/chatbox-status/tests/*.test.mjs \
+	"$ROOT"/extensions/shared/tests/*.test.ts \
+	"$ROOT"/extensions/learn/tests/*.test.mjs

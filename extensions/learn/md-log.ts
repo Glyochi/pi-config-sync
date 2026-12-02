@@ -5,7 +5,7 @@ import { basename, extname } from "node:path";
 import { branchBlocks, isQuizTool, quizQuestion, type LogBlock } from "./log-format.ts";
 import { appendNotebook, checkpointNotebook, logMarker } from "./note-store.ts";
 import { progressPath, SECTION_ENTRY, type Checkpoint, type Section } from "./notebook.ts";
-import { artifactPath, assertCanMutate, isPlan } from "./policy.ts";
+import { artifactPath } from "./policy.ts";
 
 export const LOG_ENTRY = "learn-md-log";
 export function linkedNote(ctx: Pick<ExtensionContext, "sessionManager">): string | undefined {
@@ -24,7 +24,7 @@ export default function mdLog(pi: ExtensionAPI): void {
 	let file: string | undefined, sessionId: string | undefined;
 	let paused = false;
 	function status(ctx: ExtensionContext): void {
-		if (ctx.mode === "tui") ctx.ui.setStatus("learn-log", file ? `🗒 ${basename(file)}${paused || isPlan(ctx) ? " (paused)" : ""}` : undefined);
+		if (ctx.mode === "tui") ctx.ui.setStatus("learn-log", file ? `🗒 ${basename(file)}${paused ? " (paused)" : ""}` : undefined);
 	}
 	function restore(ctx: ExtensionContext): void {
 		const nextFile = linkedNote(ctx), nextId = ctx.sessionManager.getSessionId();
@@ -47,11 +47,11 @@ export default function mdLog(pi: ExtensionAPI): void {
 	}
 	async function append(ctx: ExtensionContext, blocks: LogBlock[]): Promise<void> {
 		restore(ctx); status(ctx);
-		if (!file || paused || isPlan(ctx) || !blocks.length) return;
+		if (!file || paused || !blocks.length) return;
 		const target = file, owner = sessionId!;
 		try {
 			await withFileMutationQueue(target, async () => {
-				if (file !== target || sessionId !== owner || linkedNote(ctx) !== target || paused || isPlan(ctx)) return;
+				if (file !== target || sessionId !== owner || linkedNote(ctx) !== target || paused) return;
 				appendNotebook(target, blocks.map((b) => ({ ...b, id: b.id ?? logMarker(owner, b.key) })), options(ctx));
 			});
 		} catch (error) {
@@ -88,7 +88,7 @@ export default function mdLog(pi: ExtensionAPI): void {
 		name: "learn_checkpoint", label: "Learn checkpoint", executionMode: "sequential", exposure: "model-only",
 		description: "During an explicitly requested lesson with a linked note, maintain its topic TOC and per-note .goal.md roadmap. Read learn_status first for expectedRevision. Initialize only with permission to create the companion. Upsert topics at meaningful milestones; Completed requires evidence of demonstrated understanding. Sections start a topic now, or backfill before an exact pi-learn marker without changing messages. Revisited topics get new chronological sections. Does not infer mastery from quiz scores.",
 		promptSnippet: "Maintain topic navigation and the progress roadmap during an explicitly requested, linked lesson.",
-		promptGuidelines: ["Use learn_checkpoint only for requested lessons or explicit notebook organization. Obtain consent before initialize:true creates the companion. Read learn_status and the progress note on resume. Update topic statuses at milestones, not every message; never mark Completed merely because content was explained or one answer was correct. Do not call in Plan mode or without a linked note."],
+		promptGuidelines: ["Use learn_checkpoint only for requested lessons or explicit notebook organization. Obtain consent before initialize:true creates the companion. Read learn_status and the progress note on resume. Update topic statuses at milestones, not every message; never mark Completed merely because content was explained or one answer was correct. Do not call without a linked note."],
 		annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 		parameters: Type.Object({
 			expectedRevision: Type.Integer({ minimum: 0, description: "The current progressRevision from learn_status, or 0 for initialization." }),
@@ -100,12 +100,10 @@ export default function mdLog(pi: ExtensionAPI): void {
 			sections: Type.Optional(Type.Array(Type.Object({ topic: Type.Optional(topicId), title: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })), before: Type.Optional(Type.String({ pattern: "^[a-f0-9]{24}$", description: "For an explicitly requested historical backfill, insert before this existing message marker. Omit to start a new section at the end." })) }), { maxItems: 128, description: "Normally one section at a major topic transition. Use a title without topic for setup or other non-roadmap material." })),
 		}),
 		async execute(id, params, signal, _onUpdate, ctx) {
-			assertCanMutate(ctx);
 			await sync(ctx);
 			if (!file || paused) throw new Error("Link a writable, existing note with /learn-log first.");
 			const target = file, owner = sessionId!;
 			return withFileMutationQueue(target, () => withFileMutationQueue(progressPath(target), async () => {
-				assertCanMutate(ctx);
 				if (signal?.aborted || file !== target || sessionId !== owner || linkedNote(ctx) !== target) throw new Error("Lesson checkpoint cancelled or session changed.");
 				const result = checkpointNotebook(target, params as Checkpoint, logMarker(owner, id), options(ctx));
 				for (const section of result.sections) pi.appendEntry(SECTION_ENTRY, { version: 1, file: target, section });
@@ -117,7 +115,6 @@ export default function mdLog(pi: ExtensionAPI): void {
 		description: "Append this session to an existing Obsidian .md note, backfilling without replacing conversation",
 		handler: async (args, ctx) => {
 			try {
-				assertCanMutate(ctx);
 				if (!ctx.isIdle()) throw new Error("Wait for the agent to finish before linking.");
 				const input = args.trim().replace(/^(['"])(.*)\1$/, "$2");
 				if (!input) throw new Error("Usage: /learn-log <existing-note.md>");

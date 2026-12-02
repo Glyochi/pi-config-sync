@@ -7,15 +7,14 @@ import { load } from "./helpers.mjs";
 const svg = (color) => `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="${color}"/></svg>`;
 const call = (f, name, args = {}) => f.tool(name).execute(name, args, new AbortController().signal, undefined, f.ctx);
 
-test("maker tools load only in the requested child provider", async (t) => {
-	const parent = await load(); t.after(parent.close);
-	assert.deepEqual([...parent.extension.tools.keys()], ["learn_quiz", "learn_checkpoint", "learn_status"]);
-	const child = await load("visual-tools/svg.ts"); t.after(child.close);
-	assert.deepEqual([...child.extension.tools.keys()], ["learn_write_svg", "learn_edit_svg", "learn_render_svg"]);
-	for (const { definition } of child.extension.tools.values()) assert.equal(definition.executionMode, "sequential");
+test("both visual tool sets are available directly in the main learning extension", async (t) => {
+	const f = await load(); t.after(f.close);
+	for (const kind of ["mermaid", "svg"]) {
+		for (const verb of ["write", "edit", "render"]) assert.equal(f.tool(`learn_${verb}_${kind}`).executionMode, "sequential");
+	}
 });
 
-test("source/editor validation and Plan mode guards", async (t) => {
+test("source/editor validation and compatibility with historical mode entries", async (t) => {
 	const f = await load("visual-tools/svg.ts"); t.after(f.close);
 	await assert.rejects(call(f, "learn_render_svg"), /learn_write_svg first/);
 	await call(f, "learn_write_svg", { source: svg("red") });
@@ -26,14 +25,14 @@ test("source/editor validation and Plan mode guards", async (t) => {
 		await assert.rejects(call(f, "learn_write_svg", { source }));
 	}
 	f.branch.push({ type: "custom", customType: "modes-state", data: { version: 1, mode: "plan" } });
-	for (const [name, args] of [["learn_write_svg", { source: svg("red") }], ["learn_edit_svg", { old_text: "blue", new_text: "red" }], ["learn_render_svg", {}]]) {
-		await assert.rejects(call(f, name, args), /Plan mode/);
-	}
+	await call(f, "learn_write_svg", { source: svg("red") });
+	await call(f, "learn_edit_svg", { old_text: 'fill="red"', new_text: 'fill="green"' });
 });
 
-test("SVG rendering isolates same-PID children, uses ctx.cwd, and cleans previews", { skip: process.env.PI_LEARN_RENDER_SMOKE !== "1" }, async (t) => {
-	const a = await load("visual-tools/svg.ts"), b = await load("visual-tools/svg.ts");
+test("direct SVG rendering isolates sessions, uses ctx.cwd, and cleans previews", { skip: process.env.PI_LEARN_RENDER_SMOKE !== "1" }, async (t) => {
+	const a = await load(), b = await load();
 	t.after(a.close); t.after(b.close);
+	a.branch.push({ type: "custom", customType: "modes-state", data: { version: 1, mode: "plan" } });
 	await call(a, "learn_write_svg", { source: svg("red") });
 	await call(b, "learn_write_svg", { source: svg("blue") });
 	const [first, second] = await Promise.all([call(a, "learn_render_svg"), call(b, "learn_render_svg")]);
@@ -50,7 +49,7 @@ test("SVG rendering isolates same-PID children, uses ctx.cwd, and cleans preview
 });
 
 test("Mermaid renders a valid PNG and reports invalid diagram failures", { skip: process.env.PI_LEARN_RENDER_SMOKE !== "1" }, async (t) => {
-	const f = await load("visual-tools/mermaid.ts"); t.after(f.close);
+	const f = await load(); t.after(f.close);
 	await call(f, "learn_write_mermaid", { source: "graph LR\n  A[Foundation] --> B[Understanding]" });
 	const result = await call(f, "learn_render_mermaid", { save_as: "foundations" });
 	assert.ok(result.details.path.startsWith(join(f.ctx.cwd, "viz")));

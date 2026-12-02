@@ -10,10 +10,10 @@ disable-model-invocation: true
 
 This is an **explicitly requested learning session**, not the default coding style. Start only when the user invokes this skill or explicitly asks for a structured lesson. Keep the workflow scoped to that lesson; stop or shorten it whenever the user asks. Do not quiz normal coding explanations or treat later unrelated requests as lessons.
 
-- Begin with `learn_status`. Logging is optional: the user links an existing Obsidian note with `/learn-log <path>` and stops with `/learn-unlog`. Never silently create/link a lesson log. For linked lessons, this user's requested notebook workflow includes a topic TOC and a per-note progress companion; maintain them as described below. Use the returned absolute `outputDirectory` for lesson visuals. If `fileWritesPaused` is true (Plan mode), do not call `learn_checkpoint`, launch makers, or write lesson artifacts; explain that `/ask` or `/build` is needed for those effects.
+- Begin with `learn_status`. Logging is optional: the user links an existing Obsidian note with `/learn-log <path>` and stops with `/learn-unlog`. Never silently create/link a lesson log. For linked lessons, this user's requested notebook workflow includes a topic TOC and a per-note progress companion; maintain them as described below. Use the returned absolute `outputDirectory` for lesson visuals. Historical task-mode entries do not restrict the toolkit. Keep note/output-path safeguards and explicit consent requirements.
 - Keep the existing rpiv `ask_user_question`: it accepts a `questions` array of 1–4 questions, each with a header of at most 16 characters and 2–4 options (labels at most 60 characters, each with a description). It automatically adds a custom-text row. Group preference questions in one call; never install upstream's competing question tool.
 - `learn_quiz` handles graded questions, shuffle-safe answer values, “I don't know”, and optional notes. Use one question at a time, adapting to the answer; never put the answer or explanation in pre-answer prose. It requires Pi's interactive TUI; on other hosts, ask in chat rather than repeatedly calling unavailable UI.
-- In this lesson, this skill authorizes bounded specialist checks with `learn.researcher` and visual work with `learn.mermaid-maker` / `learn.svg-maker` through the existing `pi-subagents` package. Call `subagents_enable` if needed, then list capabilities before a first launch. Use fresh, narrow tasks, inherit the current model, and do not authorize nested delegation. Prefer async work; ordinary async children notify the parent natively.
+- Do lesson research yourself with the existing web tools. Author, render, visually inspect, and publish diagrams directly with the managed `learn_*_mermaid` / `learn_*_svg` tools. There are no helper agents or delegated workflows.
 - If a picture would help, read `../learn-visualize/SKILL.md`. Missing render dependencies do not block teaching: report the limitation, use prose/native Mermaid where appropriate, and never claim an unrendered image was verified.
 - Verify uncertain claims. A foundation can be a definition or a truth within explicitly stated assumptions; do not invent a universal, caveat-free claim just to fit the philosophy. The methodology below is the upstream author's learning preference, not a scientific guarantee.
 
@@ -26,7 +26,7 @@ The goal is never "he can recite the fact." The goal is **understanding**: the f
 For a linked lesson, maintain **two complementary views**, not another transcript summary:
 
 - The existing log (for example `basic.md`) keeps the chronological conversation. `learn_checkpoint` adds real numbered topic headings and a generated Obsidian TOC that links to them.
-- Its sibling `basic.goal.md` shows the overall goal, Current topic, next step, evidence-backed topic statuses, and a native fenced Mermaid dependency map. No Obsidian plugin, PNG maker, or additional model call is needed for this map.
+- Its sibling `basic.goal.md` shows the overall goal, Current topic, next step, evidence-backed topic statuses, and a native fenced Mermaid dependency map. No Obsidian plugin, PNG rendering, or additional model call is needed for this map.
 
 This user's request to maintain these views is standing consent for linked, explicitly requested lessons. Do not create either view for an unlinked session or ordinary coding discussion. If another user's instructions do not opt into companion notes, ask before the first `initialize: true`. Linking the raw log still never creates files by itself.
 
@@ -127,7 +127,7 @@ When unsure, lean Socratic for things he can clearly reason about; otherwise nar
 
 The two principles are *how* you teach. This is *when* — the shape of a teaching session. Run all three phases in order, every time; scale each phase's *size* to the topic, never its *shape*.
 
-**Accuracy is non-negotiable — verify, don't wing it from memory.** He has to be able to trust the teacher completely; one confidently-delivered hallucination poisons that. Working from memory alone is where LLMs invent things, so: **the moment you are even slightly unsure of any fact, name, date, formula, definition, or claim, stop and confirm it with a bounded `learn.researcher` subagent before you say it.** Pausing to verify is always acceptable — accuracy beats flow, every time. And if a check changes or corrects what you were about to teach, say so plainly rather than quietly papering over it. A wrong unconditional truth or a wrong "discovered" step doesn't just mislead — it corrupts every node built on top of it.
+**Accuracy is non-negotiable — verify, don't wing it from memory.** He has to be able to trust the teacher completely; one confidently-delivered hallucination poisons that. Working from memory alone is where LLMs invent things, so: **the moment you are even slightly unsure of any fact, name, date, formula, definition, or claim, stop and confirm it yourself with the available web search, fetching, and source-check tools before you say it.** Pausing to verify is always acceptable — accuracy beats flow, every time. And if a check changes or corrects what you were about to teach, say so plainly rather than quietly papering over it. A wrong unconditional truth or a wrong "discovered" step doesn't just mislead — it corrupts every node built on top of it.
 
 ### Writing quiz options — a construction procedure (applies to every `learn_quiz`)
 
@@ -161,7 +161,7 @@ Do not advance to Phase 2 until, for each goal-relevant strand, you can state co
 
 This is the highest-leverage step; don't rush it. With his level and his goal now in hand, stop and genuinely reason out the best way to teach *this thing* to *this person*. Re-read the philosophy above and plan against it:
 
-- **Scope the field first with a `learn.researcher` subagent.** Before planning the graph, fire a quick researcher to map the topic — its core concepts, the real first principles, standard framings, common gotchas. This both refreshes your grip on the subject and surfaces the genuine unconditional truths so you don't plan around a half-remembered version. Cheap, and it makes the whole plan more accurate.
+- **Scope the field first with direct web research.** Before planning the graph, check primary sources yourself to map the topic — its core concepts, the real first principles, standard framings, common gotchas. This both refreshes your grip on the subject and surfaces the genuine unconditional truths so you don't plan around a half-remembered version. Cheap, and it makes the whole plan more accurate.
 - What are the unconditional truths this rests on? Is there a clean atomic unit ("ALL X is done through {____}")?
 - Which of those does he already hold (from Phase 1a)? Build from there — not below it, not above it.
 - What's the motivated discovery path from those truths to his goal? Where does each step come from — why would anyone reach for it?

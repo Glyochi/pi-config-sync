@@ -192,12 +192,17 @@ test("queued live logging and checkpoints preserve messages and only one concurr
 	assert.equal(existsSync(f.note + ".learn-lock"), false);
 });
 
-test("Plan mode, unlinking, aborted calls, and missing notes cannot mutate navigation or create companions", async (t) => {
-	const f = await fixture(t), original = read(f.note);
+test("historical Plan state cannot disable consented checkpoints", async (t) => {
+	const f = await fixture(t);
 	f.branch.push({ type: "custom", customType: "modes-state", data: { version: 1, mode: "plan" } });
-	await assert.rejects(call(f, "plan", update()), /Plan mode/);
-	await f.emit("agent_end"); assert.equal(read(f.note), original); assert.equal(existsSync(f.goal), false);
-	f.branch.push({ type: "custom", customType: "modes-state", data: { version: 1, mode: "build" } });
+	assert.equal((await status(f)).fileWritesPaused, false);
+	await call(f, "legacy-plan", update());
+	assert.equal((await status(f)).progressRevision, 1);
+	assert.equal(existsSync(f.goal), true);
+});
+
+test("unlinking, aborted calls, and missing notes cannot create companions", async (t) => {
+	const f = await fixture(t);
 	const controller = new AbortController(); controller.abort();
 	await assert.rejects(f.tool("learn_checkpoint").execute("abort", update(), controller.signal, undefined, f.ctx), /cancelled/);
 	await f.command("learn-unlog", "");
@@ -294,7 +299,7 @@ test("standalone section session annotations are versioned and malformed ones ar
 });
 
 test("the actual generated Mermaid roadmap renders with punctuation safely escaped", { skip: process.env.PI_LEARN_RENDER_SMOKE !== "1" }, async (t) => {
-	const f = await load("visual-tools/mermaid.ts"); t.after(f.close);
+	const f = await load(); t.after(f.close);
 	const s = advanceState(undefined, update({ topics: [{ id: "a", title: 'Cosine [patterns] and "coefficients"', status: "completed", evidence: "Repeated applications" }, { id: "b", title: "Sums < products & phase", status: "current", dependsOn: ["a"] }, { id: "c", title: "FFT", status: "upcoming", dependsOn: ["b"] }] }));
 	await f.tool("learn_write_mermaid").execute("write", { source: renderMermaid(s) }, undefined, undefined, f.ctx);
 	const result = await f.tool("learn_render_mermaid").execute("render", {}, undefined, undefined, f.ctx);

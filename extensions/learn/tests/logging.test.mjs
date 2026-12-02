@@ -52,16 +52,16 @@ test("rpiv question arrays, multi-select answers, custom answers, and notes are 
 	assert.ok(!log.includes("undefined"));
 });
 
-test("logging stops on unlink, session replacement, and Plan mode", async (t) => {
+test("historical modes cannot pause explicit logging; unlink and session replacement still stop it", async (t) => {
 	const f = await load(); t.after(f.close);
 	const note = join(f.ctx.cwd, "lesson.md"); writeFileSync(note, "# Note");
 	await f.command("learn-log", note);
-	const before = read(note);
 	f.branch.push({ type: "custom", customType: "modes-state", data: { version: 1, mode: "plan" } });
-	f.branch.push(entry("p", "user", "Do not write this in Plan"));
-	await f.emit("agent_end"); assert.equal(read(note), before);
+	f.branch.push(entry("p", "user", "An explicitly linked conversation"));
+	await f.emit("agent_end"); assert.match(read(note), /An explicitly linked conversation/);
+	const before = read(note);
 	await f.command("learn-unlog", "");
-	f.branch.push({ type: "custom", customType: "modes-state", data: { version: 1, mode: "build" } });
+	f.branch.push(entry("after-unlink", "user", "Do not log this"));
 	await f.emit("agent_end"); assert.equal(read(note), before);
 	f.branch.length = 0;
 	f.branch.push(entry("fresh", "user", "A different session"));

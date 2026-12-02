@@ -5,12 +5,14 @@ import { dirname, join } from "node:path";
 import quiz from "./quiz.ts";
 import mdLog, { linkedNote } from "./md-log.ts";
 import { notebookStatus } from "./note-store.ts";
-import { artifactPath, isPlan } from "./policy.ts";
-import { chromePath, chromeSandboxDisabled, findExecutable, MMDC } from "./visual-tools/common.ts";
+import { artifactPath } from "./policy.ts";
+import { chromePath, chromeSandboxDisabled, findExecutable, MMDC, registerVisualTools } from "./visual-tools/common.ts";
 
 export default function learn(pi: ExtensionAPI): void {
 	quiz(pi);
 	mdLog(pi);
+	registerVisualTools(pi, "mermaid");
+	registerVisualTools(pi, "svg");
 
 	function inspect(ctx: ExtensionContext) {
 		const note = linkedNote(ctx);
@@ -41,7 +43,7 @@ export default function learn(pi: ExtensionAPI): void {
 			...progress,
 			outputDirectory: noteError ? null : outputDirectory,
 			...(noteError ? { noteError } : {}),
-			fileWritesPaused: isPlan(ctx),
+			fileWritesPaused: false,
 			mermaidCliInstalled: existsSync(MMDC),
 			chromium: chromePath() ?? null,
 			svgRenderer: findExecutable(["rsvg-convert"]) ?? null,

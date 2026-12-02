@@ -1,19 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { MODE_STATE_ENTRY_TYPE } from "../shared/contracts.ts";
-
-export function isPlan(ctx: { sessionManager: { getBranch(): readonly any[] } }): boolean {
-	let mode = "build";
-	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type === "custom" && entry.customType === MODE_STATE_ENTRY_TYPE && entry.data?.version === 1) mode = entry.data.mode;
-	}
-	return mode === "plan";
-}
-
-export function assertCanMutate(ctx: Parameters<typeof isPlan>[0]): void {
-	if (isPlan(ctx)) throw new Error("Learning file writes and rendering are paused in Plan mode. Use /ask or /build first.");
-}
-
 /** Resolve existing ancestors too, so a missing output directory cannot hide a symlink escape. */
 export function canonicalPath(input: string): string {
 	const target = resolve(input);

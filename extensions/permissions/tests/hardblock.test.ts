@@ -1,8 +1,7 @@
 /**
  * Hard-block matcher checks for the permissions policy layer.
  *
- * These are the cases that decide whether a command ever reaches the classifier
- * at all. They are separate from lib.test.ts because they are about policy
+ * These are the cases that decide which commands match the declared credential gate. They are separate from lib.test.ts because they are about policy
  * coverage (which shapes of a command are caught) rather than pure logic.
  *
  * Run: node --experimental-strip-types ~/.pi/agent/extensions/permissions/tests/hardblock.test.ts
@@ -21,14 +20,14 @@ function match(command: string): string | null {
 	return matchHardBlock(command, DEFAULT_HARD_BLOCK_PATTERNS, DEFAULT_HARD_BLOCK_EXEMPTIONS);
 }
 
-/** A command that must be stopped before any classifier call. */
+/** A command that must be stopped by the declared credential matcher. */
 function expectBlocked(name: string, command: string, pattern: string): void {
 	const hit = match(command);
 	if (hit === pattern) passed += 1;
 	else failures.push(`${name} (expected "${pattern}", got ${hit === null ? "no match" : `"${hit}"`})`);
 }
 
-/** A command that must still reach the classifier. */
+/** A command that must not match the credential gate. */
 function expectPasses(name: string, command: string): void {
 	const hit = match(command);
 	if (hit === null) passed += 1;
@@ -65,7 +64,7 @@ expectBlocked("gh config directory walk", "find ~/.config/gh -type f -print", ".
 expectPasses("env example is exempt", "cat .env.example");
 expectPasses("env template is exempt", "cat .env.template");
 
-// --- passes: obfuscation the matcher cannot see (classifier's job) --------------
+// --- passes: obfuscation the matcher cannot see (documented limitation) --------------
 
 expectPasses(
 	"globbed agent auth filename",

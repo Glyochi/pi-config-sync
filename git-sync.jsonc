@@ -1,13 +1,14 @@
 {
-  // Extra paths to sync, on top of the built-in allowlist.
-  // permissions.jsonc holds the global policy for the permissions extension.
-  // PI-PERMISSIONS.md documents why that policy is shaped the way it is.
-  // keybindings.json holds the user keybinding overrides.
-  // pi-plan-build.json holds Plan/Build settings; questionTool is false so the
-  // pi-plan-build question dialog never competes with the rpiv ask_user_question
-  // tool, the only question tool this setup wants.
-  // PI-QUESTION-TOOLS.md documents why that is the only question tool.
-  // Custom learning specialists live in agents/; lesson notes and images stay
-  // in the Obsidian vault, never in this config repository.
-  "extraPaths": ["permissions.jsonc", "PI-PERMISSIONS.md", "keybindings.json", "pi-plan-build.json", "PI-QUESTION-TOOLS.md", "agents"]
+  // Keep automatic config sync and its secret/runtime denylist.
+  // retired/ preserves portable legacy source outside Pi's discovery roots.
+  // tests/ and README.md document and verify the active single-agent setup.
+  "extraPaths": [
+    "permissions.jsonc",
+    "PI-PERMISSIONS.md",
+    "PI-QUESTION-TOOLS.md",
+    "keybindings.json",
+    "retired",
+    "tests",
+    "README.md"
+  ]
 }
