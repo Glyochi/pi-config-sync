@@ -1,6 +1,6 @@
 {
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6.1-sol",
+  "defaultModel": "gpt-6-luna",
   "packages": [
     "npm:pi-config-sync@0.3.0",
     "npm:pi-web-access@0.35.0",
@@ -24,7 +24,7 @@
   },
   "deviceId": "66f9f993-0e7b-459f-91ca-2b3ef8f083da",
   "compaction": {
-    "enabled": true
+    "enabled": false
   },
   "followUpMode": "all"
 }
