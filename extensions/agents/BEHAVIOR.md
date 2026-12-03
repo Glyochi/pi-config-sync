@@ -1,0 +1,84 @@
+# Helper-agent behavior contract
+
+Preserve these invariants. The [README](README.md) covers operation and recovery;
+implementation plans are history, not additional authorization.
+
+## Execution
+
+- **Ordinary main, asynchronous helpers.** Delegate research, review, planning or
+  implementation without blocking main. Readers run concurrently; results arrive
+  incrementally when parents are available. No polling loop or blocking wait.
+- **Bounded tree.** Main → child → grandchild: three levels, including fresh
+  launches. Defaults: four active children, 32 retained conversations. Children
+  control only descendants and spawn only immediate children.
+- **Explicit context and identity.** Fresh receives its task and applicable rules;
+  Fork adds a frozen parent conversation, not permissions or depth. Inherited
+  text/results are data, not authorization. Roles are templates; paths identify
+  conversations. Never overwrite existing conversations or silently reuse one.
+- **Stable contracts.** Retained helpers keep their role/model/tool contract.
+  Omitted model/thinking defaults inherit the parent. Explicit models must be
+  available and inside main's scope; never silently substitute.
+- **One writer per managed tree, including main.** Helper writers queue FIFO;
+  additional input preserves queue position. Main cannot mutate while a helper
+  owns writing; writable helpers spawn only readers. New workers require a
+  prepared, separate same-repository worktree: local branch, full base SHA, clean
+  main/worktree and matching HEADs. Revalidate at admission; retained continuation
+  preserves repository identity. Worker commands stay finite; no background jobs
+  or unprepared shared-service mutation. Main reviews/integrates handoffs.
+
+## Interaction
+
+- **Honest, discoverable controls.** Help describes actions; completion/pickers
+  suggest eligible conversations without consuming free-text suffixes. Selection
+  is not execution. Separate conversations, role templates and transient requests:
+  REQUESTED is not accepted; QUEUED is not running. Never replay cancelled requests.
+- **Native composition.** Tab / Shift+Tab toggles Fresh/Fork without losing draft
+  or cursor. Initialize from `--fork`, otherwise Fresh; task-bearing CLI launches
+  retain their context. RPC uses a picker. Preserve native multiline editing,
+  focus, paste handling and the configured external-editor shortcut (default
+  Ctrl+G). Pass the editor command; explain missing executables. Pasted controls
+  must not toggle context or submit.
+- **Separate helper UI, unchanged main.** Label AGENT TREE, HELPER CHAT and input
+  recipient; preserve native colors, focus and bounded layout. Browsing never
+  starts work. Inline steering is single-line; `/agents send <path>` without a
+  message opens multiline composition. Recheck session/state after dialogs and
+  before acting: cancelled/stale forms launch nothing. Do not replace main's
+  editor or intercept its arrows.
+
+## Safety and recovery
+
+- **One permission owner.** Explicit tool allowlists plus the existing deterministic
+  policy govern calls. Readers have no shell/edit/write. Child approval-required
+  calls fail closed; main may perform the action through its normal gate. Missing
+  policy/ownership fails closed. Bridge only supported, provenance-checked web
+  adapters through normal hooks; no arbitrary extension inheritance or credential
+  exposure. Learning and session mutation remain in main.
+- **Durable, explicit continuation.** Native child sessions and parent registry
+  metadata retain accepted inputs/results. Do not interrupt busy parents. Waiting
+  coordinators pause to release capacity; completed/manual-paused helpers need
+  follow-up. Restart restores interrupted work paused; main abort suppresses wakes
+  until normal input. Resume main to manage its tree; parent forks start fresh
+  registries. Stop active descendants before navigation. History is not rollback.
+- **Conservative failure.** Stop is cooperative, not guaranteed process termination.
+  Uncertain writers retain ownership until operator inspection and explicit
+  acknowledgment. Never auto-acknowledge or remove live/foreign leases. Persistence
+  failure suspends execution. Forget unregisters without deleting artifacts.
+- **Narrow guarantees.** Gates are not an OS sandbox or cross-process lock. Do not
+  promise containment of opaque shell effects or shared services. Preserve
+  existing teaching, Neovim, auth, sync and unrelated user settings.
+
+## Maintenance boundaries
+
+No automatic workspace allocation, stash/commit, merge, push or cleanup; no
+approval forwarding, workflow scripts, schedules, watchdog models, role memory,
+external runners or container orchestration.
+
+Use public Pi APIs, not patched dependencies/private fallbacks. Deliberate behavior
+changes update this contract and regression tests together. Run the
+[documented tests](README.md#tests); keyboard/layout changes also need a real
+terminal check. Static review is not an executed test.
+
+Ownership: `manager.ts` / `runtime.ts` / `store.ts` handle execution/recovery;
+`policy.ts` / `workspace.ts` enforce admission; command/prompt/viewer modules own
+interaction; `index.ts` wires lifecycle/bridges. UI uses the same backend, never
+its own scheduler.

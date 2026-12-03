@@ -2,6 +2,10 @@
 
 A local Pi 1.0 SDK extension for a **constrained coding tree**, not a workflow platform. It is auto-discovered from this directory; neither `pi-subagents` nor `pi-subagent-manager` needs to be installed. No new runtime npm dependencies are required. Do not enable a second subagent extension alongside it: command collisions and independently managed writers are unsupported.
 
+**Maintainers:** start with the concise [behavior contract](BEHAVIOR.md): intended
+semantics, safety invariants, non-goals and code ownership. This README covers
+operation, configuration and recovery.
+
 ## Scope
 
 - One normal main conversation, with autonomous delegation when useful.
@@ -169,6 +173,9 @@ node --experimental-strip-types --test ~/.pi/agent/extensions/agents/tests/promp
 bash ~/.pi/agent/tests/check.sh
 ```
 
-Coverage includes described help/completion, forced Tab and suffix preservation, Fresh/Fork task-form toggling with draft/cursor retention, native multiline/word editing and bracketed pastes, configured external-editor round trips (legacy/CSI-u keys and remapping), missing-editor feedback, RPC/cancel/stale forms, action/state/subtree filtering, role/path collisions, existing/new/cancelled dialogs, fresh manual main-mediated web startup and NOT STARTED receipts, unchanged worker rejection rules, depth/caller identity, reservations/caps, FIFO writers and main/user-shell guards, nested waiting, live/follow-up inputs, native mailbox replay, incremental/busy-main wakes, branch navigation, explicit worktree validation, policy reload/absence/child scopes, adapter provenance, cancellation/crash/persistence failures, viewer sanitization/navigation, ANSI/CJK frame geometry, resized viewport bounds, input cursor preservation, and resource discovery. No test relies on real provider responses. A real terminal should still be used for final keyboard/layout acceptance.
+Coverage follows the [behavior contract](BEHAVIOR.md): lifecycle/delivery, policy
+and writer ownership, prepared workspaces, commands/composition, viewer geometry
+and resource discovery. Fixtures use no real provider responses. Keyboard/layout
+changes still need acceptance in a real terminal.
 
 Architectural references: [pi-subagent-manager 1.16.0](https://github.com/championswimmer/pi-subagent-manager/tree/6d77bcb5aebe8550c548685e3b7a1a8caa14d2e9) and [pi-subagents 0.90.0](https://github.com/nicobailon/pi-subagents/tree/f8248a7d0851df3dec8313764bd0be89d261003d). This is a focused local implementation, not either package installed under another name.

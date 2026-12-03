@@ -48,26 +48,14 @@ The helper implementation is local; neither upstream subagent package is loaded.
 
 ## Retained helper agents
 
-`extensions/agents/` provides research/review/planning readers and one queued
-implementation writer, main included. Limits: **3 total levels**, **4 active
-children**, **32 retained conversations**. Live steering, fresh/fork context,
-role model defaults/overrides, native JSONL persistence, and incremental results
-are retained. `/agents tree` separates existing conversations, unstarted UI
-requests, and new role templates. Tree and helper chat have distinct labeled,
-theme-colored frames; the helper input explicitly names its recipient.
-`/agents help [command]` describes actions;
-autocomplete suggests eligible paths with state/role descriptions. `/agents spawn
-[role]` offers guided existing/new choices or a unique new instance with a task.
-Its task form uses Tab / Shift+Tab to toggle Fresh/Fork without losing the draft;
-RPC uses a context picker. Fresh parent/web initialization uses a clearly labeled request through main, not
-an unsafe direct-tool fallback.
+`extensions/agents/` provides asynchronous research/review/planning readers and
+prepared-worktree implementation helpers, with one writer across the tree.
+Start maintenance with its [behavior contract](extensions/agents/BEHAVIOR.md).
 
-Writers require explicitly prepared clean-base worktrees; no allocator, automatic
-integration/cleanup, workspace conflict graph, schedules, or auxiliary models.
-Reader/writer loadouts are explicit and child approval UI is unsupported. File
-configuration: `extensions/agents/settings.json`. See
-[`extensions/agents/README.md`](extensions/agents/README.md) for commands,
-worktree requirements, supported web adapters, ownership/recovery, and limitations.
+Use `/agents tree`, `/agents help [command]` or `/agents spawn [role]`.
+The task form toggles Fresh/Fork with Tab without losing the draft. Role settings
+live in `extensions/agents/settings.json`; the [operating reference](extensions/agents/README.md)
+covers commands, limits, policy, workspaces and recovery.
 
 ## Skills and teaching
 
