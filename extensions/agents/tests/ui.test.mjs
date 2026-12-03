@@ -12,6 +12,7 @@ function resolvedTheme(name){
   const code=(mode,token)=>{const hex=color(token);assert.match(hex,/^#[\da-f]{6}$/i,`${name}.${token} resolves to a concrete RGB color`);const rgb=hex.slice(1).match(/../g).map(part=>parseInt(part,16));return `\x1b[${mode};2;${rgb.join(';')}m`;};
   return {color,fgCode:token=>code(38,token),bgCode:token=>code(48,token),fg:(token,text)=>`${code(38,token)}${text}\x1b[39m`,bg:(token,text)=>`${code(48,token)}${text}\x1b[49m`};
 }
+function visibleText(value){return value.replace(/\x1b\[[\d;]*m/g,'');}
 test('viewer sanitizes terminal/bidi content and uses bounded native tool renderers',()=>{
   assert.equal(cleanText('\x1b[2Junsafe\x1b]0;title\x07\u202etext'),'unsafetext');
   const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
@@ -84,6 +85,8 @@ test('tree category headings and selected rows use distinct resolved colors in b
     {row:rows.find(row=>row.role),token:'success'},
   ];
   assert.ok(categories.every(category=>category.row));
+  assert.equal(categories[1].row.statusBadge,undefined,'request status is not an agent status badge');
+  assert.equal(categories[1].row.label,'/root/pending [REQUESTED] · researcher · via main');
   for(const name of ['neon-green','opencode']){
     const palette=resolvedTheme(name),categoryColors=categories.map(category=>palette.color(category.token)),selectedBg=palette.color('selectedBg');
     assert.equal(new Set(categoryColors).size,3,`${name} category colors resolve distinctly`);
@@ -98,8 +101,15 @@ test('tree category headings and selected rows use distinct resolved colors in b
     const oldRows=tui.terminal.rows;
     try{
       for(let index=0;index<categories.length;index++){
-        const {row,token}=categories[index],label=cleanText(row.label),selected=component.render(240).find(line=>line.includes(`${palette.fgCode(token)}> ${label}`));
-        assert.ok(selected,`${name} selected ${row.group} row keeps its marker and label in the resolved foreground`);
+        const {row,token}=categories[index],label=cleanText(row.label),selected=component.render(240).find(line=>visibleText(line).includes(`> ${label}`));
+        assert.ok(selected,`${name} selected ${row.group} row preserves its visible marker and full label`);
+        assert.ok(selected.includes(`${palette.fgCode(token)}> `),`${name} selected ${row.group} keeps its category foreground outside any status badge`);
+        if(row.statusBadge){
+          const prefix=cleanText(row.statusBadge.prefix),badge=cleanText(row.statusBadge.text),suffix=label.slice(prefix.length+badge.length);
+          assert.ok(selected.includes(`${palette.fgCode(token)}> ${prefix}`),`${name} category foreground styles the row label before its badge`);
+          assert.ok(selected.includes(`${palette.fgCode(row.statusBadge.color)}${badge}`),`${name} selected conversation status uses ${palette.color(row.statusBadge.color)}`);
+          assert.ok(selected.includes(`${palette.fgCode(token)}${suffix}`),`${name} category foreground resumes after its status badge`);
+        }
         assert.ok(selected.includes(palette.bgCode('selectedBg')),`${name} selected ${row.group} row keeps the resolved selected background ${selectedBg}`);
         tui.terminal.rows=12;
         const compact=component.render(40),compactSelection=compact.find(line=>line.includes(`${palette.fgCode(token)}${label.slice(0,6)}`));
@@ -107,6 +117,60 @@ test('tree category headings and selected rows use distinct resolved colors in b
         tui.terminal.rows=24;
         if(index<categories.length-1)component.handleInput('\x1b[B');
       }
+    }finally{tui.terminal.rows=oldRows;}
+    component.handleInput('\x03');await viewing;component.dispose();component=undefined;
+  }
+});
+test('conversation status badges use distinct resolved colors and preserve labels in full and compact selection',async t=>{
+  const f=fixture();await f.tree.spawn('/root',reader('source'));await flush();let component;
+  t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
+  const source=[...f.tree.threads.values()][0];
+  const states=[
+    ['starting','mdHeading'],['running','success'],['queued','warning'],['waiting','warning'],
+    ['paused','dim'],['completed','dim'],['stopped','dim'],['failed','error'],
+  ];
+  const threads=states.map(([state])=>({...source,id:state,path:`/root/${state}`,state,uncertain:false}));
+  threads.push({...source,id:'uncertain',path:'/root/uncertain',state:'running',uncertain:true});
+  const tree={threads:new Map(threads.map(thread=>[thread.path,thread]))};
+  const requests=[{id:'request',path:'/root/requested',role:'researcher',status:'REQUESTED'}];
+  const rows=viewerRows(threads,[],requests),conversationRows=rows.filter(row=>row.path),requestRow=rows.find(row=>row.request);
+  assert.equal(conversationRows.length,states.length+1);
+  assert.match(conversationRows.find(row=>row.path==='/root/uncertain').statusBadge.text,/HOLD/,'uncertain conversation retains the HOLD label');
+  assert.equal(requestRow.statusBadge,undefined,'launch request status is not an agent state');
+  assert.equal(requestRow.label,'/root/requested [REQUESTED] · researcher · via main');
+  const expectedColor=row=>row.path==='/root/uncertain'?'error':states.find(([state])=>row.path===`/root/${state}`)[1];
+  for(const name of ['neon-green','opencode']){
+    const palette=resolvedTheme(name),statusColors=[...new Set(states.map(([,token])=>palette.color(token)).concat(palette.color('error')))];
+    assert.equal(statusColors.length,5,`${name} resolves all five status classes distinctly`);
+    const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,palette,{},resolve);}),notify(){}}};
+    const viewing=openViewer(ctx,tree,()=>[],()=>true,{requests:()=>requests});
+    const oldRows=tui.terminal.rows;
+    try{
+      tui.terminal.rows=30;
+      for(let index=0;index<conversationRows.length;index++){
+        const row=conversationRows[index],badge=row.statusBadge,token=expectedColor(row),label=cleanText(row.label);
+        assert.ok(badge);assert.equal(badge.color,token,`${row.path} status mapping`);
+        const prefix=cleanText(badge.prefix),text=cleanText(badge.text),suffix=label.slice(prefix.length+text.length);
+        assert.equal(label.slice(prefix.length,prefix.length+text.length),text,'status badge retains its original label text');
+        const full=component.render(240),selected=full.find(line=>visibleText(line).includes(`> ${label}`));
+        assert.ok(selected,`${row.path} selected full row preserves its exact label`);
+        assert.ok(selected.includes(`${palette.fgCode('customMessageText')}> ${prefix}`),`${row.path} retains category foreground before status`);
+        assert.ok(selected.includes(`${palette.fgCode(token)}${text}`),`${row.path} uses resolved status foreground ${palette.color(token)}`);
+        assert.ok(selected.includes(`${palette.fgCode('customMessageText')}${suffix}`),`${row.path} resumes category foreground after status`);
+        assert.ok(selected.includes(palette.bgCode('selectedBg')),`${row.path} retains selected background ${palette.color('selectedBg')}`);
+        assert.ok(full.every(line=>tuiModule.visibleWidth(line)<=240));
+        tui.terminal.rows=12;
+        const compact=component.render(60),compactLine=compact.find(line=>line.includes(`${palette.fgCode(token)}${text}`));
+        assert.ok(compactLine,`${row.path} compact selection colors its status badge`);
+        assert.ok(compactLine.includes(`${palette.fgCode('customMessageText')}${prefix}`),`${row.path} compact selection retains category color`);
+        assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=60),`${row.path} compact width stays bounded`);
+        tui.terminal.rows=30;
+        if(index<conversationRows.length-1)component.handleInput('\x1b[B');
+      }
+      component.handleInput('\x1b[B');
+      const requestLine=component.render(240).find(line=>visibleText(line).includes(`> ${requestRow.label}`));
+      assert.ok(requestLine);assert.ok(requestLine.includes(`${palette.fgCode('warning')}> ${requestRow.label}`));
+      assert.equal(requestLine.split(palette.fgCode('warning')).length-1,1,'request [status] receives only its category style, not a status-badge style');
     }finally{tui.terminal.rows=oldRows;}
     component.handleInput('\x03');await viewing;component.dispose();component=undefined;
   }

@@ -8,8 +8,27 @@ type PanelTheme = Pick<Theme, "fg" | "bg">;
 type PanelColor = "accent" | "borderAccent";
 type PanelBackground = "selectedBg" | "customMessageBg" | "userMessageBg";
 type TreeRowColor = "customMessageText" | "warning" | "success";
+type TreeStatusColor = "error" | "mdHeading" | "success" | "warning" | "dim";
 function rowColor(row: ViewerRow): TreeRowColor {
 	return row.request ? "warning" : row.role ? "success" : "customMessageText";
+}
+function statusColor(thread: Thread): TreeStatusColor {
+	if (thread.uncertain || thread.state === "failed") return "error";
+	switch (thread.state) {
+		case "starting": return "mdHeading";
+		case "running": return "success";
+		case "queued": case "waiting": return "warning";
+		case "paused": case "completed": case "stopped": return "dim";
+		default: return "dim";
+	}
+}
+function coloredRowLabel(theme: PanelTheme, row: ViewerRow, marker = ""): string {
+	const categoryColor = rowColor(row), label = cleanText(row.label);
+	if (!row.statusBadge) return theme.fg(categoryColor, `${marker}${label}`);
+	const prefix = cleanText(row.statusBadge.prefix), badge = cleanText(row.statusBadge.text), start = label.indexOf(badge, prefix.length);
+	if (start < 0) return theme.fg(categoryColor, `${marker}${label}`);
+	const end = start + badge.length;
+	return theme.fg(categoryColor, `${marker}${label.slice(0, start)}`) + theme.fg(row.statusBadge.color, label.slice(start, end)) + theme.fg(categoryColor, label.slice(end));
 }
 function pad(line: string, width: number): string {
 	const clipped = truncateToWidth(line, Math.max(0, width), "");
@@ -73,13 +92,15 @@ export interface ViewerOptions {
 	initialPath?: string;
 	send?: (path: string, message: string) => Promise<{ requested: boolean }>;
 }
-export interface ViewerRow { key: string; group: string; label: string; path?: string; role?: string; request?: boolean; }
+export interface ViewerRow { key: string; group: string; label: string; path?: string; role?: string; request?: boolean; statusBadge?: { prefix: string; text: string; color: TreeStatusColor }; }
 /** True depth-first order: late-spawned grandchildren stay under their parent. */
 export function viewerRows(threads: readonly Thread[], roles: readonly Role[], requests: readonly LaunchRequestView[] = []): ViewerRow[] {
 	const out: ViewerRow[] = [];
 	const visit = (parent: string) => {
 		for (const t of threads.filter(v => v.parent === parent).slice().sort((a, b) => a.path.localeCompare(b.path))) {
-			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, label: `[${contextBadge(t)}] ${"  ".repeat(Math.max(0, t.path.split("/").length - 3))}${t.path} [${stateLabel(t)}] · ${threadDescription(t)}` });
+			const prefix = `[${contextBadge(t)}] ${"  ".repeat(Math.max(0, t.path.split("/").length - 3))}${t.path} `;
+			const text = `[${stateLabel(t)}]`;
+			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, label: `${prefix}${text} · ${threadDescription(t)}`, statusBadge: { prefix, text, color: statusColor(t) } });
 			visit(t.path);
 		}
 	};
@@ -175,7 +196,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 						assignedTask = this.endMessage === 200 ? cleanText(thread.task) : undefined;
 						input = this.steering && !thread.uncertain ? this.input.render(Math.max(1, width >= 4 ? width - 4 : width))[0] : thread.uncertain ? "HOLD — inspect processes" : "Browse helper · Tab to send";
 					} catch (error) { summary = cleanText(String(error)); input = "Ctrl+C TREE"; }
-				} else { const rows = this.rows(), row = rows[this.selection]; summary = `Helpers of /root · ${tree.threads.size} retained`; input = row ? theme.fg(rowColor(row), cleanText(row.label)) : "No helpers"; }
+				} else { const rows = this.rows(), row = rows[this.selection]; summary = `Helpers of /root · ${tree.threads.size} retained`; input = row ? coloredRowLabel(theme, row) : "No helpers"; }
 				const title = this.selected ? `HELPER CHAT · ${this.selected}` : "AGENT TREE";
 				if (width < 4 || height < 3) return (height === 1 ? [input] : [title, input]).slice(0, height).map(line => truncateToWidth(line, width, ""));
 				const available = height - 2;
@@ -199,8 +220,8 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					for (const [i, row] of rows.entries()) {
 						const categoryColor = rowColor(row);
 						if (row.group !== group) { group = row.group; flat.push({ line: theme.fg(categoryColor, group), selected: false }); }
-						const selected = i === this.selection, text = `${selected ? ">" : " "} ${cleanText(row.label)}`;
-						const coloredText = theme.fg(categoryColor, text);
+						const selected = i === this.selection;
+						const coloredText = coloredRowLabel(theme, row, `${selected ? ">" : " "} `);
 						flat.push({ line: selected ? theme.bg("selectedBg", pad(coloredText, inner)) : coloredText, selected });
 					}
 					if (!flat.length) flat.push({ line: "No retained conversations or available role templates.", selected: false });
