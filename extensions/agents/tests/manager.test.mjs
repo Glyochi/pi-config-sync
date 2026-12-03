@@ -60,6 +60,26 @@ test('waiting coordinator frees its slot and continues incrementally on a child 
   assert.equal(f.tree.get('/root','unrelated').state,'running');
   await f.tree.suspend();
 });
+test('launch context metadata preserves snapshot selection and survives steering/resume', async () => {
+  const snapshot=[{role:'user',content:'parent snapshot',timestamp:1}], inherited=new Map();
+  const f=fixture({snapshot:()=>structuredClone(snapshot),prepare:async(t,context)=>{inherited.set(t.path,structuredClone(context));return {sessionFile:`/sessions/${t.id}.jsonl`,leaf:'initial'};}});
+  const defaultFresh=reader('default-fresh');delete defaultFresh.context;
+  await f.tree.spawn('/root',defaultFresh);await f.tree.spawn('/root',reader('explicit-fresh','fresh'));
+  const assigned='Investigate  the launch mode.\nKeep the second line.';
+  const launched=await f.tree.spawn('/root',{...reader('fork','fork'),task:assigned});await flush();
+  assert.deepEqual(inherited.get('/root/default-fresh'),[]);assert.deepEqual(inherited.get('/root/explicit-fresh'),[]);
+  assert.deepEqual(inherited.get('/root/fork'),snapshot);
+  assert.equal(f.tree.get('/root','default-fresh').contextMode,'fresh');assert.equal(f.tree.get('/root','explicit-fresh').contextMode,'fresh');
+  assert.equal(launched.contextMode,'fork');assert.equal(launched.task,assigned);
+  await f.tree.steer('/root','/root/fork','live steering');
+  assert.equal(f.drivers.get('/root/fork').enqueued.at(-1).text,'live steering');
+  assert.equal(f.tree.get('/root','fork').contextMode,'fork');assert.equal(f.tree.get('/root','fork').task,assigned);
+  const restored=fixture({},f.tree.list());
+  await restored.tree.steer('/root','/root/fork','resumed follow-up');await flush();
+  assert.equal(restored.tree.get('/root','fork').contextMode,'fork');assert.equal(restored.tree.get('/root','fork').task,assigned);
+  await f.tree.suspend();await restored.tree.suspend();
+});
+
 test('reload restores interrupted work paused, preserves packets, and never auto-starts', async () => {
   const f=fixture(); await f.tree.spawn('/root',reader('r')); await flush();
   const records=f.tree.list(); records[0].pending.push({id:'pending',kind:'steer',text:'persist me'});

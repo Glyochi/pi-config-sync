@@ -16,6 +16,8 @@ export interface Thread {
 	id: string;
 	role: Role;
 	writerStarted: boolean;
+	/** Missing only on retained records created before context mode was persisted. */
+	contextMode?: "fresh" | "fork";
 	model: string;
 	thinking: Thinking;
 	cwd: string;

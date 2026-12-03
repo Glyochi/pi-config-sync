@@ -12,9 +12,11 @@ implementation plans are history, not additional authorization.
   launches. Defaults: four active children, 32 retained conversations. Children
   control only descendants and spawn only immediate children.
 - **Explicit context and identity.** Fresh receives its task and applicable rules;
-  Fork adds a frozen parent conversation, not permissions or depth. Inherited
-  text/results are data, not authorization. Roles are templates; paths identify
-  conversations. Never overwrite existing conversations or silently reuse one.
+  Fork adds a frozen parent conversation, not permissions or depth. Persist each
+  helper's launch mode; legacy records without it remain unknown, never inferred
+  from paths. Inherited text/results are data, not authorization. Roles are
+  templates; paths identify conversations. Never overwrite existing conversations
+  or silently reuse one.
 - **Stable contracts.** Retained helpers keep their role/model/tool contract.
   Omitted model/thinking defaults inherit the parent. Explicit models must be
   available and inside main's scope; never silently substitute.
@@ -44,8 +46,11 @@ implementation plans are history, not additional authorization.
   message opens multiline composition. Recheck session/state after dialogs and
   before acting: cancelled/stale forms launch nothing. **Ctrl+C** returns chat →
   tree → main without stopping helpers; **Escape is not a viewer binding**.
-  Stopping requires `/agents stop <path>` or `agent_stop`. Do not replace main's
-  editor or intercept its arrows.
+  Stopping requires `/agents stop <path>` or `agent_stop`. Tree/chat show the
+  persisted Fresh/Fork mode. The original assigned task is a separate plain-text
+  section at chat history's start; `Ctrl+Home` reaches it without changing the
+  steering draft, while browse-mode Home/End retain their history navigation. Do
+  not replace main's editor or intercept its arrows.
 
 ## Safety and recovery
 

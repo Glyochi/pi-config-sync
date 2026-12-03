@@ -39,7 +39,7 @@ export class AgentTree {
 		this.options = options;
 		for (const original of restored) {
 			const t = structuredClone(original);
-			if (pathFor(t.path) !== t.path || parentOf(t.path) !== t.parent || levelOf(t.path) > MAX_LEVELS || !t.id || !t.sessionFile || !Array.isArray(t.pending) || typeof t.role?.writer !== "boolean") throw new Error("Invalid saved agent thread; refusing recovery");
+			if (pathFor(t.path) !== t.path || parentOf(t.path) !== t.parent || levelOf(t.path) > MAX_LEVELS || !t.id || !t.sessionFile || !Array.isArray(t.pending) || typeof t.role?.writer !== "boolean" || (t.contextMode !== undefined && !["fresh", "fork"].includes(t.contextMode))) throw new Error("Invalid saved agent thread; refusing recovery");
 			if (this.threads.has(t.path)) throw new Error("Duplicate saved agent path");
 			if (active(t) && t.role.writer) t.uncertain = true; // crash checkpoint: external processes may still exist
 			if (active(t) || ["queued", "waiting"].includes(t.state)) { t.state = "paused"; t.status = "Interrupted by reload/navigation; send input to resume manually"; }
@@ -94,9 +94,10 @@ export class AgentTree {
 		if (!role.writer && (input.cwd || input.base)) throw new Error("Read-only children inherit their parent's workspace; cwd/base are writer-only");
 		if (!role.writer && this.countActive() >= this.options.settings.maxActive) throw new Error("Active-agent limit reached; end/pause a coordinator before requesting more work");
 		const selection = this.options.resolve(role, caller, input.model, input.thinking);
-		const inherited = input.context === "fork" ? structuredClone(this.options.snapshot(caller)) : [];
+		const contextMode = input.context ?? "fresh";
+		const inherited = contextMode === "fork" ? structuredClone(this.options.snapshot(caller)) : [];
 		const t: Thread = {
-			path, parent: caller, id: randomUUID(), role, writerStarted: false, ...selection,
+			path, parent: caller, id: randomUUID(), role, writerStarted: false, contextMode, ...selection,
 			cwd: input.cwd ?? (caller === ROOT ? this.options.rootCwd : this.threads.get(caller)!.cwd), base: input.base ?? null,
 			branch: null, commonDir: null, sessionFile: "", leaf: null,
 			state: role.writer ? "queued" : "starting", task: input.task, status: "Preparing session",

@@ -13,6 +13,18 @@ test('native registry deltas omit unchanged prompts and restore only the active 
   assert.deepEqual(restoreRegistry(entries,'forked-root'),[]);
   writer.write([]); assert.deepEqual(restoreRegistry(entries,'root-a'),[]); await f.tree.suspend();
 });
+test('registry round-trips launch mode and leaves old records explicitly unmarked', async () => {
+  const f=fixture();await f.tree.spawn('/root',reader('fresh'));await f.tree.spawn('/root',reader('fork','fork'));await flush();
+  const entries=[],writer=new RegistryWriter('root-a',(customType,data)=>entries.push({type:'custom',customType,data:structuredClone(data)}));
+  writer.write(f.tree.list());
+  const restored=restoreRegistry(entries,'root-a');
+  assert.deepEqual(restored.map(thread=>[thread.path,thread.contextMode]),[['/root/fresh','fresh'],['/root/fork','fork']]);
+  const legacy=structuredClone(restored[0]);delete legacy.contextMode;
+  const oldEntries=[],oldWriter=new RegistryWriter('root-old',(customType,data)=>oldEntries.push({type:'custom',customType,data:structuredClone(data)}));
+  oldWriter.write([legacy]);assert.equal(restoreRegistry(oldEntries,'root-old')[0].contextMode,undefined);
+  await f.tree.suspend();
+});
+
 test('fork history removes loadouts, thinking, controls and orphaned tool calls/results', () => {
   const original=[{role:'system',content:'root system'},{role:'user',content:'question'},
     {role:'assistant',content:[{type:'thinking',thinking:'private'},{type:'text',text:'evidence'},{type:'toolCall',id:'yes',name:'read',arguments:{}},{type:'toolCall',id:'missing',name:'read',arguments:{}},{type:'toolCall',id:'spawn',name:'agent_spawn',arguments:{}}]},

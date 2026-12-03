@@ -27,10 +27,43 @@ test('explicit viewer navigates tree/transcript and steering without changing se
   component.handleInput('\x03');assert.match(component.render(60).join('\n'),/AGENT TREE/);
   component.handleInput('\x03');await viewing;component.dispose();await f.tree.suspend();
 });
+test('chat keeps the exact assigned task separate and Ctrl+Home preserves the steering draft',async t=>{
+  const f=fixture(),task='Inspect  the exact task.\n  Keep this line.';
+  await f.tree.spawn('/root',{...reader('review','fork'),task});await flush();let component;
+  t.after(async()=>{component?.dispose();await f.tree.suspend();});
+  const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};
+  const history=Array.from({length:250},(_,i)=>({role:'user',content:i===0?'later steering':`history ${i}`}));
+  const viewing=openViewer(ctx,f.tree,()=>history,()=>true);
+  component.focused=true;component.handleInput('\r');
+  assert.doesNotMatch(component.render(100).join('\n'),/ORIGINAL ASSIGNED TASK/);
+  component.handleInput('draft remains unchanged');
+  component.handleInput('\x1b[1;5H');
+  let lines=component.render(100).join('\n');
+  assert.match(lines,/\[FORK\]/);assert.match(lines,/draft remains unchanged/);
+  let start=lines.indexOf('ORIGINAL ASSIGNED TASK'),end=lines.indexOf('END ORIGINAL ASSIGNED TASK');assert.ok(start>=0&&end>start);
+  let taskPanel=lines.slice(start,end);
+  assert.ok(taskPanel.includes('Inspect  the exact task.'));assert.ok(taskPanel.includes('  Keep this line.'));
+  const taskStart=component.bodyLines.findIndex(line=>line.startsWith('ORIGINAL ASSIGNED TASK')),taskEnd=component.bodyLines.findIndex(line=>line.startsWith('END ORIGINAL ASSIGNED TASK'));
+  assert.ok(taskStart>=0&&taskEnd>taskStart);assert.deepEqual(component.bodyLines.slice(taskStart+1,taskEnd),new tuiModule.Text(task,0,0).render(96));
+  assert.doesNotMatch(taskPanel,/draft remains unchanged|later steering/);
+  const rows=tui.terminal.rows;try{tui.terminal.rows=12;const compact=component.render(40);assert.match(compact.join('\n'),/ORIGINAL ASSIGNED TASK/);assert.match(compact.join('\n'),/Inspect  the exact task\./);assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=40));}finally{tui.terminal.rows=rows;}
+  component.handleInput('\r');await flush();
+  assert.equal(f.drivers.get('/root/review').enqueued.at(-1).text,'draft remains unchanged');
+  assert.equal(f.tree.get('/root','review').task,task);
+  component.handleInput('\t');component.handleInput('\x1b[H');
+  lines=component.render(100).join('\n');assert.match(lines,/later steering/);assert.match(lines,/ORIGINAL ASSIGNED TASK/);
+  start=lines.indexOf('ORIGINAL ASSIGNED TASK');end=lines.indexOf('END ORIGINAL ASSIGNED TASK');taskPanel=lines.slice(start,end);
+  assert.ok(taskPanel.includes('Inspect  the exact task.'));assert.ok(taskPanel.includes('  Keep this line.'));
+  component.handleInput('\x03');component.handleInput('\x03');await viewing;
+});
+
 test('viewer separates retained threads, requests and new roles, preserving real hierarchy',async()=>{
-  const f=fixture();await f.tree.spawn('/root',reader('a'));await f.tree.spawn('/root',reader('b'));await flush();await f.tree.spawn('/root/a',reader('late'));await flush();
+  const f=fixture();await f.tree.spawn('/root',reader('a'));await f.tree.spawn('/root',reader('b','fork'));await flush();await f.tree.spawn('/root/a',reader('late'));await flush();
   const roles=Object.values(f.tree.options.settings.roles),rows=viewerRows(f.tree.list(),roles,[{id:'req',path:'/root/requested',role:'researcher',status:'REQUESTED'}]);
   assert.deepEqual(rows.filter(r=>r.path).map(r=>r.path),['/root/a','/root/a/late','/root/b']);
+  assert.match(rows.find(r=>r.path==='/root/a').label,/\[FRESH\]/);assert.match(rows.find(r=>r.path==='/root/b').label,/\[FORK\]/);
+  const legacy={...f.tree.get('/root','a'),path:'/root/legacy',id:'legacy'};delete legacy.contextMode;
+  const legacyRow=viewerRows([...f.tree.list(),legacy],roles).find(r=>r.path==='/root/legacy');assert.match(legacyRow.label,/MODE UNKNOWN · legacy/);assert.doesNotMatch(legacyRow.label,/\[(FRESH|FORK)\]/);
   assert.equal(rows.filter(r=>r.role).length,4);assert.ok(rows.find(r=>r.request).group.includes('NOT AGENTS'));assert.ok(rows.filter(r=>r.role).every(r=>r.group.includes('START NEW')));
   await f.tree.suspend();
 });
@@ -78,8 +111,8 @@ test('tree/chat frames stay within resized viewports, distinguish targets and pr
   const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,palette,{},resolve);}),notify(){}}};
   const viewing=openViewer(ctx,f.tree,()=>[{role:'user',content:'Question 日本語'},{role:'assistant',content:[{type:'text',text:'A bounded helper answer.'}],api:'openai-completions',provider:'fixture',model:'test',stopReason:'stop',timestamp:1}],()=>true);
   component.focused=true;
-  let treeLines=component.render(80);assert.match(treeLines[0],/AGENT TREE/);assert.match(treeLines.join('\n'),/not main chat/);assert.ok(treeLines.every(line=>tuiModule.visibleWidth(line)===80));assert.ok(colors.includes('selectedBg'));
-  component.handleInput('\r');const chatLines=component.render(80);assert.match(chatLines[0],/HELPER CHAT/);assert.match(chatLines.join('\n'),/TO \/root\/researcher/);assert.ok(colors.includes('borderAccent'));assert.ok(chatLines.some(line=>line.includes(tuiModule.CURSOR_MARKER)));
+  let treeLines=component.render(80);assert.match(treeLines[0],/AGENT TREE/);assert.match(treeLines.join('\n'),/not main chat/);assert.match(treeLines.join('\n'),/\[FRESH\]/);assert.ok(treeLines.every(line=>tuiModule.visibleWidth(line)===80));assert.ok(colors.includes('selectedBg'));
+  component.handleInput('\r');const chatLines=component.render(80);assert.match(chatLines[0],/HELPER CHAT/);assert.match(chatLines.join('\n'),/\[FRESH\]/);assert.match(chatLines.join('\n'),/TO \/root\/researcher/);assert.ok(colors.includes('borderAccent'));assert.ok(chatLines.some(line=>line.includes(tuiModule.CURSOR_MARKER)));
   for(const rows of [1,3,5,8,12,16,24])for(const width of [0,1,3,4,8,12,20,40,80]){
     tui.terminal.rows=rows;const lines=component.render(width);assert.ok(lines.length<=Math.max(1,rows-3),`${width}x${rows}: too many lines`);assert.ok(lines.every(line=>tuiModule.visibleWidth(line)<=width),`${width}x${rows}: too wide`);
   }

@@ -104,7 +104,7 @@ test('real main write/shell gates include user bash while a prepared writer is a
   release();await until(()=>f.records()[0]?.state==='completed');await f.session.waitForIdle();
   await f.session.prompt('TRY_ROOT_WRITE_AFTER');assert.equal(existsSync(join(f.cwd,'main-can-write-now')),true);
 });
-test('fork launch uses public read-only parent APIs and includes history without inheriting the root system prompt',async t=>{
+test('Fresh and Fork launches preserve distinct parent-history inheritance',async t=>{
   const f=await setup(t,()=>done('fork result'));await f.session.prompt('FORK_CONTEXT_CANARY');
   await f.call('agent_spawn',{path:'forked',role:'reviewer',task:'Investigate the frozen discussion',context:'fork'});
   await until(()=>f.records()[0]?.state==='completed');
@@ -112,6 +112,12 @@ test('fork launch uses public read-only parent APIs and includes history without
   assert.match(JSON.stringify(child.buildSessionContext().messages),/FORK_CONTEXT_CANARY/);
   const childRequest=f.requests.find(ctx=>JSON.stringify(ctx.messages.filter(m=>m.role==='system')).includes('You are /root/forked'));
   assert.ok(childRequest);assert.doesNotMatch(JSON.stringify(childRequest.messages.filter(m=>m.role==='system')),/Retained helper agents/);
+  assert.equal(f.records().find(thread=>thread.path==='/root/forked').contextMode,'fork');
+  await f.call('agent_spawn',{path:'fresh',role:'reviewer',task:'Investigate independently',context:'fresh'});
+  await until(()=>f.records().length===2&&f.records().every(thread=>thread.state==='completed'));
+  assert.equal(f.records().find(thread=>thread.path==='/root/fresh').contextMode,'fresh');
+  const freshChild=sdk.SessionManager.open(f.records().find(thread=>thread.path==='/root/fresh').sessionFile);
+  assert.doesNotMatch(JSON.stringify(freshChild.buildSessionContext().messages),/FORK_CONTEXT_CANARY/);
 });
 test('failed ownership in a second main runtime blocks model writes and host-dispatched user shell',async t=>{
   let release;const gate=new Promise(r=>release=r);

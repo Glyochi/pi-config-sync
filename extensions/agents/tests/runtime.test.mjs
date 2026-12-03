@@ -68,7 +68,7 @@ test('consumed native mailbox IDs are reconciled before reopening; follow-up pre
   const next=await f.runner.open(f.thread,f.events,new AbortController().signal);t.after(()=>next.dispose());
   assert.deepEqual(f.thread.pending.map(p=>p.id),['follow-1']);await next.run([...f.thread.pending]);
   const sm=sdk.SessionManager.open(f.thread.sessionFile), inputs=sm.getBranch().filter(e=>e.type==='custom_message'&&e.customType===INPUT);
-  assert.equal(inputs.length,2);assert.deepEqual(inputs.map(e=>e.details.ids),[['task-1'],['follow-1']]);assert.match(JSON.stringify(f.requests.at(-1)),/new follow-up/);
+  assert.equal(inputs.length,2);assert.deepEqual(inputs.map(e=>e.details.ids),[['task-1'],['follow-1']]);assert.match(JSON.stringify(f.requests.at(-1)),/new follow-up/);assert.equal(f.thread.task,'fixture assignment','follow-ups do not replace the original assigned task');
 });
 test('native writer edits only prepared worktree; direct writes outside it are denied', async t=>{
   const f=await setup(t,(_ctx,n)=>n===1?assistant([{type:'toolCall',id:'inside',name:'write',arguments:{path:'result.txt',content:'patch'}}],'toolUse'):n===2?assistant([{type:'toolCall',id:'outside',name:'write',arguments:{path:'../escaped.txt',content:'escape'}}],'toolUse'):assistant([{type:'text',text:'handoff'}]),true);

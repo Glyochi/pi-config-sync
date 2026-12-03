@@ -56,6 +56,11 @@ export function transcriptComponents(messages: any[], tui: any, cwd: string, exp
 	}
 	return out;
 }
+function contextBadge(thread: Thread): string {
+	if (thread.contextMode === "fresh") return "FRESH";
+	if (thread.contextMode === "fork") return "FORK";
+	return "MODE UNKNOWN · legacy";
+}
 export interface LaunchRequestView { id: string; path: string; role: string; status: string; }
 export type ViewerAction = { kind: "spawn"; role: string };
 export interface ViewerOptions {
@@ -70,7 +75,7 @@ export function viewerRows(threads: readonly Thread[], roles: readonly Role[], r
 	const out: ViewerRow[] = [];
 	const visit = (parent: string) => {
 		for (const t of threads.filter(v => v.parent === parent).slice().sort((a, b) => a.path.localeCompare(b.path))) {
-			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, label: `${"  ".repeat(Math.max(0, t.path.split("/").length - 3))}${t.path} [${stateLabel(t)}] · ${threadDescription(t)}` });
+			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, label: `[${contextBadge(t)}] ${"  ".repeat(Math.max(0, t.path.split("/").length - 3))}${t.path} [${stateLabel(t)}] · ${threadDescription(t)}` });
 			visit(t.path);
 		}
 	};
@@ -131,6 +136,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					if (this.selected) { this.selected = null; this.steering = false; this.focused = this._focused; }
 					else this.finish();
 				} else if (this.selected && matchesKey(data, Key.tab)) { this.steering = !this.steering; this.focused = this._focused; }
+				else if (this.selected && matchesKey(data, Key.ctrl("home"))) { this.endMessage = 200; this.scroll = 0; }
 				else if (this.selected && matchesKey(data, Key.pageUp)) this.scroll = Math.max(0, (Number.isFinite(this.scroll) ? this.scroll : this.lastLength) - this.pageSize);
 				else if (this.selected && matchesKey(data, Key.pageDown)) this.scroll = Math.min(this.lastLength, (Number.isFinite(this.scroll) ? this.scroll : this.lastLength) + this.pageSize);
 				else if (this.selected && this.steering) this.input.handleInput(data);
@@ -157,18 +163,25 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 				tui.requestRender();
 			}
 			private compact(width: number, height: number, color: PanelColor): string[] {
-				let summary: string, input: string;
+				let summary: string, input: string, assignedTask: string | undefined;
 				if (this.selected) {
 					try {
 						const thread = tree.get(ROOT, this.selected);
-						summary = `${thread.path} [${stateLabel(thread)}]`;
+						summary = `[${contextBadge(thread)}] ${thread.path} [${stateLabel(thread)}]`;
+						assignedTask = this.endMessage === 200 ? cleanText(thread.task) : undefined;
 						input = this.steering && !thread.uncertain ? this.input.render(Math.max(1, width >= 4 ? width - 4 : width))[0] : thread.uncertain ? "HOLD — inspect processes" : "Browse helper · Tab to send";
 					} catch (error) { summary = cleanText(String(error)); input = "Ctrl+C TREE"; }
 				} else { const rows = this.rows(); summary = `Helpers of /root · ${tree.threads.size} retained`; input = cleanText(rows[this.selection]?.label ?? "No helpers"); }
 				const title = this.selected ? `HELPER CHAT · ${this.selected}` : "AGENT TREE";
 				if (width < 4 || height < 3) return (height === 1 ? [input] : [title, input]).slice(0, height).map(line => truncateToWidth(line, width, ""));
 				const available = height - 2;
-				const content = available === 1 ? [input] : [summary, input, this.selected ? "Ctrl+C TREE · Tab send/browse" : "Enter open/new · Ctrl+C MAIN"].slice(0, available);
+				let content: string[];
+				if (this.selected && assignedTask !== undefined && available >= 3) {
+					const taskLines = ["ORIGINAL ASSIGNED TASK", ...new Text(assignedTask, 0, 0).render(Math.max(1, width - 4)), "END ORIGINAL ASSIGNED TASK"];
+					const visible = Math.max(1, available - 2); this.pageSize = visible; this.lastLength = Math.max(0, taskLines.length - visible);
+					const top = Math.min(this.lastLength, Number.isFinite(this.scroll) ? this.scroll : 0);
+					content = [summary, ...taskLines.slice(top, top + visible), input].slice(0, available);
+				} else content = available === 1 ? [input] : [summary, input, this.selected ? "Ctrl+C TREE · Tab send/browse" : "Enter open/new · Ctrl+C MAIN"].slice(0, available);
 				return [panelRule(theme, width, color, title, "top"), ...content.map(line => panelRow(theme, width, color, line)), panelRule(theme, width, color, this.selected ? "Ctrl+C TREE" : "Ctrl+C MAIN", "bottom")];
 			}
 			render(width: number): string[] {
@@ -197,18 +210,19 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 				}
 				try {
 					const thread = tree.get(ROOT, this.selected);
-					const key = JSON.stringify([thread.path, thread.leaf, thread.updatedAt, thread.status, thread.run, inner, this.endMessage, this.expanded]);
+					const key = JSON.stringify([thread.path, thread.contextMode, thread.task, thread.leaf, thread.updatedAt, thread.status, thread.run, inner, this.endMessage, this.expanded]);
 					if (key !== this.bodyKey) {
 						const all = messages(thread) as any[]; this.messageCount = all.length;
 						this.historyEnd = Math.min(all.length, Number.isFinite(this.endMessage) ? this.endMessage : all.length); this.historyStart = Math.max(0, this.historyEnd - 200);
-						this.bodyLines = transcriptComponents(all.slice(this.historyStart, this.historyEnd), tui, thread.cwd, this.expanded).flatMap(c => c.render(inner)); this.bodyKey = key;
+						const assignedTask = this.historyStart === 0 ? [new Text("ORIGINAL ASSIGNED TASK", 0, 0), new Text(cleanText(thread.task), 0, 0), new Text("END ORIGINAL ASSIGNED TASK", 0, 0)] : [];
+						this.bodyLines = [...assignedTask, ...transcriptComponents(all.slice(this.historyStart, this.historyEnd), tui, thread.cwd, this.expanded)].flatMap(c => c.render(inner)); this.bodyKey = key;
 					}
 					const mode = thread.uncertain ? "HOLD — inspect/acknowledge-stop" : active(thread) ? "Send direction" : thread.state === "queued" ? "Append queued input (not running)" : "Follow-up / restart";
 					const footer = [panelRule(theme, columns, color, this.steering ? `TO ${thread.path} · ${mode}` : "BROWSE HELPER · Tab to send")];
 					if (this.steering) footer.push(thread.uncertain
 						? panelRow(theme, columns, color, theme.fg("warning", "Sending disabled until processes are inspected and the hold is acknowledged."))
 						: panelRow(theme, columns, color, this.input.render(inner)[0], "userMessageBg"));
-					footer.push(panelRow(theme, columns, color, theme.fg("dim", "Ctrl+C TREE · helpers unaffected · Tab send/browse · PgUp/Dn · Ctrl+O, [/]")));
+					footer.push(panelRow(theme, columns, color, theme.fg("dim", "Ctrl+C TREE · helpers unaffected · Ctrl+Home top · Tab send/browse · PgUp/Dn")));
 					if (this.error) footer.push(panelRow(theme, columns, color, theme.fg("warning", cleanText(this.error))));
 					footer.push(panelRule(theme, columns, color, "", "bottom"));
 					const count = Math.max(0, height - 5 - footer.length); this.pageSize = Math.max(1, count);
@@ -216,7 +230,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					const top = Math.min(this.lastLength, Number.isFinite(this.scroll) ? this.scroll : this.lastLength), body = this.bodyLines.slice(top, top + count);
 					while (body.length < count) body.push("");
 					return [panelRule(theme, columns, color, "HELPER CHAT · main continues separately", "top"),
-						panelRow(theme, columns, color, theme.fg("customMessageText", cleanText(`${thread.path} [${stateLabel(thread)}] · ${thread.model}`)), "customMessageBg"),
+						panelRow(theme, columns, color, theme.fg("customMessageText", cleanText(`[${contextBadge(thread)}] ${thread.path} [${stateLabel(thread)}] · ${thread.model}`)), "customMessageBg"),
 						panelRow(theme, columns, color, theme.fg("dim", `${oneLine(thread.role.description)} · ${thread.pending.length} pending · ${thread.role.writer ? `workspace ${oneLine(thread.cwd)}` : "read-only"}`)),
 						panelRow(theme, columns, color, theme.fg("dim", `Messages ${this.historyStart + 1}–${this.historyEnd}/${this.messageCount} · ${oneLine(thread.status)}`)),
 						panelRule(theme, columns, color), ...body.map(line => panelRow(theme, columns, color, line)), ...footer];
