@@ -14,10 +14,14 @@ can never disagree.
 ## Scale the panel to the task
 
 - A trivial local fix normally needs no panel unless the user asks for one.
-- A small behavior change normally needs one independent requirements reviewer.
+- A small behavior change normally needs one independent requirements reviewer
+  focused on whether the behavior addresses the stated need.
 - A nontrivial feature should have a requirements/acceptance reviewer plus
   reviewers for material risks, such as simplicity/maintainability/testability,
-  operating cost, security, reliability, or performance.
+  operating cost, security, reliability, or performance. The requirements
+  reviewer checks the intended user outcome, not just internal consistency.
+- A simplicity/maintainability review should focus on material complexity,
+  coupling, duplication, or testability risks—not preferred style.
 - Give each reviewer one clear criterion and boundary. Combine closely related
   criteria when that is more useful than duplicating reviews. Add reviewers when
   new risks appear; do not spawn a panel just to maximize its size.
@@ -49,20 +53,25 @@ permissions, writer/worktree, concurrency, and recovery rules.
 
 ## Review cycle
 
-1. **Clarify and scope.** Extract the goal, explicit requirements, acceptance
-   criteria, constraints, and important unknowns. Ask the user when an unresolved
-   choice materially changes the design. Preserve explicit scope and approval
-   requests.
-2. **Plan.** Have a planner produce a small, versioned proposal: approach, files
-   or components affected, test strategy, assumptions, and important tradeoffs.
-   Do not implement a plan-only request. For a normal implementation request,
-   continue after the required review gate rather than inventing an extra approval
-   requirement.
+1. **Clarify and scope.** Identify the user problem and intended outcome, then
+   capture acceptance criteria that can be observed in practice, plus constraints
+   and material uncertainties. Use this outcome as the single reference for the
+   plan and reviews. Ask only when an unresolved choice could materially change
+   the solution; otherwise document the assumption. Preserve explicit scope and
+   approval requests.
+2. **Plan.** Have a planner produce a small, versioned proposal explaining how
+   the approach and tests support the outcome in step 1, with the smallest
+   coherent scope, affected components, test strategy, assumptions, and important
+   tradeoffs. Compare simpler alternatives only for material or non-obvious
+   design choices. Do not implement a plan-only request. For a normal
+   implementation request, continue after the required review gate rather than
+   inventing an extra approval requirement.
 3. **Independent review.** Main sends the same current artifact and requirements
    to each applicable reviewer in a separate Fresh launch, with that reviewer's
-   criterion and relevant objective facts. Run independent reviews concurrently
-   when capacity permits; batch excess reviewers rather than exceeding helper
-   limits.
+   criterion and relevant objective facts. The requirements reviewer checks
+   whether the plan addresses the outcome in step 1, not merely whether it is
+   internally consistent. Run independent reviews concurrently when capacity
+   permits; batch excess reviewers rather than exceeding helper limits.
 4. **Record findings.** Main consolidates duplicates without hiding dissent and
    keeps a concise issue ledger. Give findings stable IDs and statuses such as
    `open`, `addressed-awaiting-review`, `verified-closed`,
@@ -77,10 +86,17 @@ permissions, writer/worktree, concurrency, and recovery rules.
    send an unchanged artifact for the same review without new evidence; if planner
    and reviewer remain in conflict, main evaluates the evidence or asks the user
    to decide.
-7. **Final sweep.** Once the ledger appears clear, have every applicable reviewer
-   independently check the same final artifact version. If any reviewer finds a
-   blocker, return that finding to the planner through main and review the next
-   version.
+7. **Final sweep.** For plan-only work, have every applicable reviewer check the
+   final plan. For an implementation request, run relevant checks and have
+   applicable reviewers assess the final code diff plus test results or other
+   evidence against the outcome and acceptance criteria in step 1; a plan passing
+   review does not pass the implementation. The requirements reviewer must assess
+   whether delivered behavior meets the intended outcome—a passing test suite is
+   not enough if it does not exercise those criteria. If the outcome is not
+   directly testable, state the available evidence and remaining uncertainty;
+   material gaps can be findings. Have every applicable reviewer check the same
+   final artifact version. If any reviewer finds a blocker, return that finding
+   to the planner through main and review the next version.
 
 ## Required reviewer report
 
@@ -91,7 +107,8 @@ Ask reviewers for a concise report in this shape:
 - For each finding: stable ID, severity (`blocking`, `major`, or `minor`),
   evidence or affected requirement, impact, and a concrete condition for
   resolution
-- Assumptions or missing evidence that materially limit the review
+- Evidence reviewed and any material gaps, including what tests establish about
+  the intended outcome
 - Optional nonblocking recommendations, clearly separated from blockers
 
 A reviewer should assess its assigned criterion, not speculate about another
@@ -100,7 +117,10 @@ version; it does not imply that every optional recommendation was adopted.
 
 ## Consensus and escalation
 
-Report consensus only when all of these hold for the same final artifact:
+A plan-only review gives consensus on the plan, not on a later implementation.
+For implementation, the final artifact is the code diff plus relevant validation
+results or other evidence. Report consensus only when all of these hold for that
+same final artifact:
 
 1. Every applicable reviewer has returned `PASS` with no unresolved blocking
    finding.
