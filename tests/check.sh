@@ -10,6 +10,8 @@ node --experimental-strip-types --test \
 	"$ROOT"/extensions/permissions/tests/*.test.mjs \
 	"$ROOT"/extensions/chatbox-status/tests/*.test.ts \
 	"$ROOT"/extensions/chatbox-status/tests/*.test.mjs \
+	"$ROOT"/extensions/usage-footer/tests/*.test.ts \
+	"$ROOT"/extensions/usage-footer/tests/*.test.mjs \
 	"$ROOT"/extensions/shared/tests/*.test.ts \
 	"$ROOT"/extensions/agents/tests/*.test.mjs \
 	"$ROOT"/extensions/learn/tests/*.test.mjs

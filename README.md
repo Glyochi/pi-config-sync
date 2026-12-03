@@ -14,8 +14,8 @@ managed helper work.
 - `@juicesharp/rpiv-ask-user-question@2.12.0`: one preference questionnaire.
 - `pi-nvim@0.2.5`: unchanged socket/editor integration.
 
-Personal entry points: `agents/`, `permissions/`, `chatbox-status/`, `learn/`,
-`abort.ts`, and `pin-packages.ts`. `shared/` is support code, not another extension.
+Personal entry points: `agents/`, `permissions/`, `chatbox-status/`, `usage-footer/`,
+`learn/`, `abort.ts`, and `pin-packages.ts`. `shared/` is support code, not another extension.
 The helper implementation is local; neither upstream subagent package is loaded.
 
 ## Behavior
@@ -32,6 +32,10 @@ The helper implementation is local; neither upstream subagent package is loaded.
 - Keep generation-time annotations and preference-questionnaire Escape protection;
   no custom mode/plan/permission composer display remains. Ctrl+C and questionnaire
   collapse/expand still work; other dialogs are unchanged.
+- `extensions/usage-footer/` passively displays Codex quota windows from normal HTTP
+  response headers and `codex.rate_limits` stream events. It makes no quota/auth
+  requests; if neither source reports quota, the footer shows no quota status. The
+  provider reports percentages, not a remaining-token count.
 - `/permissions status|reload|check` uses the existing deterministic rules without
   a classifier, modes, bypasses, repetition state, audit logging, or delegated
   approval forwarding. Supported helper calls query that same policy; child asks
@@ -97,11 +101,13 @@ node --experimental-strip-types --test ~/.pi/agent/extensions/permissions/tests/
 node --experimental-strip-types --test ~/.pi/agent/extensions/learn/tests/quiz.test.mjs
 node --experimental-strip-types --test ~/.pi/agent/extensions/agents/tests/integration.test.mjs
 node --experimental-strip-types --test ~/.pi/agent/extensions/agents/tests/commands.test.mjs
+node --experimental-strip-types --test ~/.pi/agent/extensions/usage-footer/tests/quota.test.ts ~/.pi/agent/extensions/usage-footer/tests/runtime.test.mjs
 ```
 
 The suite covers captured before-policy decisions, actual SDK-loaded hooks and
 resources, reload discovery, absence of removed tools/commands, explicit skills,
-questionnaire/timing behavior, logging/progress integrity, direct visual tools,
+questionnaire/timing behavior, passive Codex quota headers/stream events without
+additional auth or network calls, logging/progress integrity, direct visual tools,
 and the constrained helper lifecycle, native persistence, policy, workspace,
 writer-ownership, and viewer contracts.
 Use the render-enabled run for real SVG/Mermaid rendering. The setup repository's

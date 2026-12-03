@@ -27,5 +27,6 @@
   "compaction": {
     "enabled": false
   },
-  "followUpMode": "all"
+  "followUpMode": "all",
+  "defaultThinkingLevel": "max"
 }
