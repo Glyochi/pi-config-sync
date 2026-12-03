@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -11,6 +12,8 @@ import {
 	stripSurroundingQuotes,
 	type PermissionsConfig,
 } from "./lib.ts";
+
+import { isPermissionChildCall, isPermissionQuery, PERMISSIONS_CHECK_EVENT, PERMISSIONS_CHILD_CALL_EVENT } from "../shared/contracts.ts";
 
 type LoadedPolicy = { config: PermissionsConfig; status: "loaded" | "missing" | "invalid" };
 
@@ -41,12 +44,28 @@ export default function permissions(pi: ExtensionAPI): void {
 		});
 	}
 
-	pi.on("session_start", (_event, ctx) => { load(ctx); });
-	pi.on("session_shutdown", () => { policy = undefined; });
+	const childCalls = new AsyncLocalStorage<boolean>();
+	let unsubscribeQuery: (() => void) | undefined;
+	let unsubscribeChild: (() => void) | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		load(ctx);
+		const sessionId = ctx.sessionManager.getSessionId();
+		unsubscribeQuery?.(); unsubscribeChild?.();
+		unsubscribeQuery = pi.events.on(PERMISSIONS_CHECK_EVENT, (payload: unknown) => {
+			if (!isPermissionQuery(payload) || payload.sessionId !== sessionId || !policy) return;
+			payload.respond(evaluate(payload.toolName, payload.input, policy.config));
+		});
+		unsubscribeChild = pi.events.on(PERMISSIONS_CHILD_CALL_EVENT, (payload: unknown) => {
+			if (!isPermissionChildCall(payload) || payload.sessionId !== sessionId || !policy) return;
+			payload.respond(childCalls.run(true, () => Promise.resolve().then(payload.execute)));
+		});
+	});
+	pi.on("session_shutdown", () => { unsubscribeQuery?.(); unsubscribeChild?.(); unsubscribeQuery = undefined; unsubscribeChild = undefined; policy = undefined; });
 	pi.on("tool_call", async (event, ctx) => {
 		const decision = evaluate(event.toolName, event.input as Record<string, unknown>, (policy ?? load(ctx)).config);
 		if (decision.kind === "allow") return;
 		if (decision.kind === "block") return { block: true, reason: decision.reason };
+		if (childCalls.getStore()) return { block: true, reason: `${decision.reason} Child actions cannot open approval UI; hand the action back to main.` };
 		if (!ctx.hasUI) return { block: true, reason: `${decision.reason} No interactive UI is available to approve it.` };
 		try {
 			if (await ctx.ui.confirm("permissions", decision.reason)) return;

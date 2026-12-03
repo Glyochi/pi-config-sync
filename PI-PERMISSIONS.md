@@ -12,6 +12,24 @@ One always-active deterministic policy, configured in `permissions.jsonc`. The r
 
 Approvals are one-shot. Rejecting, cancelling, or failing the dialog blocks the call. Without an interactive approval UI, an ask fails closed. No model or network classification call is made.
 
+## Retained helper calls
+
+The local `extensions/agents/` extension queries this same policy owner through
+session-scoped `permissions:check.v1`; it does not copy the policy engine. Reloads
+apply to subsequent helper queries. Missing/mismatched ownership fails closed.
+
+Helpers cannot open approval dialogs. An `ask` is blocked and handed back to main,
+which may perform the needed action through its ordinary one-shot approval gate.
+The supported web bridge uses the owner's asynchronous `permissions:child-call.v1`
+scope so nested root tool calls also fail closed instead of opening UI on a child's
+behalf. Ordinary main approvals are unchanged. There is no approval forwarding,
+model approval, remembered grant, or child bypass.
+
+Only tested helper built-ins and explicitly supported web adapters use this path;
+it is not a promise that arbitrary tools, extensions, or raw SDK calls are covered.
+The helper's single-writer coordination is separate from this policy and does not
+make shell execution a sandbox. See `extensions/agents/README.md`.
+
 ## Commands
 
 - `/permissions status`: policy/config status, without persistent UI chrome.

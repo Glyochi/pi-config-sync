@@ -1,9 +1,10 @@
 # Personal Pi configuration
 
-One ordinary agent with an explicitly activated teaching workflow. No task-mode
-framework, role profiles, subagents, delegated workflows, or skill-toggle menu.
-Use a fresh Pi process after the overhaul; do not reload the process that is still
-owning the migration plan halfway through cutover.
+One ordinary main agent with an explicitly activated teaching workflow and a
+small local retained-helper extension. No task-mode framework, main-agent persona
+switching, workflow scripting, or skill-toggle menu. Use a fresh process or a
+normal `/reload` to load source changes; restarting pauses, rather than restarts,
+managed helper work.
 
 ## Active packages
 
@@ -13,22 +14,28 @@ owning the migration plan halfway through cutover.
 - `@juicesharp/rpiv-ask-user-question@2.12.0`: one preference questionnaire.
 - `pi-nvim@0.2.5`: unchanged socket/editor integration.
 
-Personal entry points: `permissions/`, `chatbox-status/`, `learn/`, `abort.ts`,
-and `pin-packages.ts`. `shared/` is support code, not another extension.
+Personal entry points: `agents/`, `permissions/`, `chatbox-status/`, `learn/`,
+`abort.ts`, and `pin-packages.ts`. `shared/` is support code, not another extension.
+The helper implementation is local; neither upstream subagent package is loaded.
 
 ## Behavior
 
 - Current model/provider/scope/thinking overrides, theme, fullscreen UI, hidden
   thinking, and cache notices are preserved. Native optional integrations are not
-  disabled or configured with new servers. Automatic compaction is enabled and
-  queued follow-ups use `all`.
-- Alt+X interrupts; `/abort` is the typed fallback. Alt+J/K scroll half pages.
+  disabled or configured with new servers. Automatic compaction remains disabled
+  by the current user setting; queued follow-ups use `all`.
+- Alt+X interrupts main; `/abort` is the typed fallback. Independent helpers use
+  `/agents stop <path>` (or pause on process shutdown). Alt+J/K scroll half pages.
+- Ctrl+G opens the configured Neovim external editor (`externalEditor: "nvim"`)
+  in main and native multiline dialogs. Save/quit with `:wq` to return to Pi;
+  the Linux fallback nano is not installed in the image.
 - Keep generation-time annotations and preference-questionnaire Escape protection;
   no custom mode/plan/permission composer display remains. Ctrl+C and questionnaire
   collapse/expand still work; other dialogs are unchanged.
 - `/permissions status|reload|check` uses the existing deterministic rules without
-  a classifier, modes, bypasses, repetition state, audit logging, or forwarding.
-  See `PI-PERMISSIONS.md` for the exact scope and limitations.
+  a classifier, modes, bypasses, repetition state, audit logging, or delegated
+  approval forwarding. Supported helper calls query that same policy; child asks
+  fail closed and are handed back to main. See `PI-PERMISSIONS.md`.
 - `/pin-packages [--dry-run]` is manual-only. Versions are not rewritten at startup.
 - Automatic config sync and the existing container pull/reset refresh are retained.
   Startup can replace unpushed container-local changes; use the existing refresh
@@ -39,11 +46,35 @@ and `pin-packages.ts`. `shared/` is support code, not another extension.
   limited to supported explicit write/edit paths, not arbitrary shell/custom-tool
   side effects. It is not a complete backup or transaction rollback.
 
+## Retained helper agents
+
+`extensions/agents/` provides research/review/planning readers and one queued
+implementation writer, main included. Limits: **3 total levels**, **4 active
+children**, **32 retained conversations**. Live steering, fresh/fork context,
+role model defaults/overrides, native JSONL persistence, and incremental results
+are retained. `/agents tree` separates existing conversations, unstarted UI
+requests, and new role templates. Tree and helper chat have distinct labeled,
+theme-colored frames; the helper input explicitly names its recipient.
+`/agents help [command]` describes actions;
+autocomplete suggests eligible paths with state/role descriptions. `/agents spawn
+[role]` offers guided existing/new choices or a unique new instance with a task.
+Its task form uses Tab / Shift+Tab to toggle Fresh/Fork without losing the draft;
+RPC uses a context picker. Fresh parent/web initialization uses a clearly labeled request through main, not
+an unsafe direct-tool fallback.
+
+Writers require explicitly prepared clean-base worktrees; no allocator, automatic
+integration/cleanup, workspace conflict graph, schedules, or auxiliary models.
+Reader/writer loadouts are explicit and child approval UI is unsupported. File
+configuration: `extensions/agents/settings.json`. See
+[`extensions/agents/README.md`](extensions/agents/README.md) for commands,
+worktree requirements, supported web adapters, ownership/recovery, and limitations.
+
 ## Skills and teaching
 
 `grill-me` and `vis-map` remain advertised. `map`, `learn-teach`, and
 `learn-visualize` are explicit-only. There are no active prompt templates from the
-removed subagent package, and no custom helper agents.
+removed upstream subagent package. The generic local helpers are separate from
+teaching; no teaching-specific agents or delegated learning controls are added.
 
 Run `/skill:learn-teach <topic>` for the retained foundation-first probe/plan/teach
 pedagogy. The main agent now does research and managed Mermaid/SVG render–inspect–
@@ -57,8 +88,8 @@ synced config. Historical mode state no longer pauses learning writes.
 
 ## Verification
 
-Node.js 22.19+ and the installed Pi SDK are required. No test makes model/API calls
-or runs config sync. Rendering dependencies are installed separately through the
+Node.js 22.19+ and the installed Pi SDK are required. Tests use only local fixture
+providers, not external model/API calls or config sync. Rendering dependencies are installed separately through the
 setup repository's `install_pi_learn.sh --system-deps` (locked npm dependencies,
 no lifecycle scripts or downloaded Puppeteer browser).
 
@@ -69,11 +100,15 @@ PI_LEARN_RENDER_SMOKE=1 bash ~/.pi/agent/tests/check.sh
 # Exact single-file examples:
 node --experimental-strip-types --test ~/.pi/agent/extensions/permissions/tests/lib.test.ts
 node --experimental-strip-types --test ~/.pi/agent/extensions/learn/tests/quiz.test.mjs
+node --experimental-strip-types --test ~/.pi/agent/extensions/agents/tests/integration.test.mjs
+node --experimental-strip-types --test ~/.pi/agent/extensions/agents/tests/commands.test.mjs
 ```
 
 The suite covers captured before-policy decisions, actual SDK-loaded hooks and
 resources, reload discovery, absence of removed tools/commands, explicit skills,
-questionnaire/timing behavior, logging/progress integrity, and direct visual tools.
+questionnaire/timing behavior, logging/progress integrity, direct visual tools,
+and the constrained helper lifecycle, native persistence, policy, workspace,
+writer-ownership, and viewer contracts.
 Use the render-enabled run for real SVG/Mermaid rendering. The setup repository's
 existing installer/launcher and Neovim checks remain separate.
 

@@ -44,5 +44,19 @@ The active definitions and guards in [`shared/contracts.ts`](./shared/contracts.
 
 - `rpiv:ask-user:blocked` — the existing questionnaire's active boolean. The status extension consumes Escape only while this prompt is active, and removes its input listener on shutdown.
 - `chatbox-status-timing` — a versioned custom timing entry with duration, outcome, and optional final-generation model/thinking level. It is outside model context. Historical extra fields are tolerated, but no new mode field is produced or rendered.
+- `permissions:check.v1` — a guarded synchronous query to the active session's policy owner. The retained-helper adapter blocks when no matching response exists. No policy snapshot or credentials are exported.
+- `permissions:child-call.v1` — a guarded session-scoped request for the policy owner to execute a supported bridge callback within its own deny-child-approval scope. Nested root calls retain normal hooks but cannot open approval UI for a child. Ordinary main approvals remain unchanged.
 
-There are no active mode, permission-state, or composer-state events. Do not add a custom editor or resurrect legacy state consumers for timing. Permissions is an independent deterministic hook; the learning toolkit directly owns its tools. Legacy source/contracts are preserved under `retired/`, outside discovery.
+The two permission queries deliberately use in-process callbacks (and a Promise
+reply for execution) rather than JSON-safe broadcast state. They are a documented
+same-process integration exception, not a serializable RPC/authentication protocol.
+The policy owner validates schema/session identity, retains no session context in
+its listeners, and unsubscribes on shutdown. The root tool-context bridge is a
+cancellable session resource owned by `agents/`, invalidated on replacement.
+Independently loaded extensions must not assume imported module singletons share
+an AsyncLocalStorage instance; the policy owner establishes the actual scope.
+
+There are no active mode, permission-state, or composer-state broadcasts. Do not
+add a custom editor or resurrect legacy state consumers for timing. Permissions
+remains the deterministic policy owner; learning directly owns its tools and
+stays in main. Legacy source/contracts remain under `retired/`, outside discovery.

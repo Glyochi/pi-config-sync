@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sdk, importTS, packageEntry, flush } from './helpers.mjs';
+import { restoreRegistry } from '../store.ts';
+import { RESULT, REGISTRY } from '../types.ts';
+const ai=await import(pathToFileURL(packageEntry('@earendil-works/pi-ai')).href);
+const { Type }=await import(pathToFileURL(packageEntry('typebox')).href);
+const extensions=dirname(dirname(fileURLToPath(import.meta.url)));
+const parentExtensions=dirname(extensions);
+const done=(text)=>({role:'assistant',content:[{type:'text',text}],api:'openai-completions',provider:'tree-fixture',model:'test',stopReason:'stop',timestamp:Date.now(),usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
+async function until(predicate) { for(let i=0;i<400;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}throw new Error('Fixture condition timed out'); }
+async function setup(t, childScript, withWeb=false, rootScript, initialize=true) {
+  const dir=mkdtempSync(join(tmpdir(),'pi-agent-integration-')),agentDir=join(dir,'agent'),cwd=join(dir,'project');mkdirSync(agentDir);mkdirSync(cwd);
+  writeFileSync(join(agentDir,'permissions.jsonc'),'{}');writeFileSync(join(cwd,'AGENTS.md'),'ROOT_REPO_INSTRUCTIONS must reach children');
+  const requests=[],notifications=[];let confirms=0;
+  const runtime=await sdk.ModelRuntime.create({authPath:join(dir,'fake-auth.json'),modelsPath:null,modelsStorePath:join(dir,'fake-models.json'),refreshOnCreate:false,allowModelNetwork:false});
+  runtime.registerProvider('tree-fixture',{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'fixture-only',models:[{id:'test',name:'Fixture',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:1024}],streamSimple(model,context,options){
+    const stream=ai.createAssistantMessageEventStream();requests.push(structuredClone(context));
+    const system=JSON.stringify(context.messages.filter(m=>m.role==='system'));
+    const child=/You are (\/root\/[a-z0-9/-]+)/.exec(system)?.[1];
+    queueMicrotask(async()=>{
+      try{const response=child?await childScript(child,context,options):rootScript?await rootScript(context,options):done('Main remains available.');stream.push({type:'start',partial:{...response,content:[]}});stream.push({type:'done',reason:response.stopReason,message:response});stream.end();}
+      catch(error){const message={...done('fixture error'),stopReason:'error',errorMessage:String(error)};stream.push({type:'error',reason:'error',error:message});stream.end();}
+    });return stream;
+  }});
+  const settings=sdk.SettingsManager.inMemory({packages:[],cacheWarming:'off',compaction:{enabled:false},retry:{enabled:false,provider:{maxRetries:0}}});
+  const webPath=join(dir,'fixture-web','index.ts');
+  if(withWeb){mkdirSync(dirname(webPath));writeFileSync(join(dirname(webPath),'package.json'),JSON.stringify({name:'pi-web-access',version:'0.35.0',type:'module'}));writeFileSync(webPath,`import {Type} from 'typebox'; export default pi=>pi.registerTool({name:'fetch_content',label:'fixture fetch',description:'Fixture adapter',parameters:Type.Object({url:Type.String()}),execute:async(_id,_args,signal,_update,ctx)=>{const outcome=await ctx.executeTool('bash',{command:'git push origin main'},{signal});return {content:outcome.result.content,details:{blocked:outcome.isError}};}});`);}
+  const loader=new sdk.DefaultResourceLoader({cwd,agentDir,settingsManager:settings,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,
+    additionalExtensionPaths:[join(parentExtensions,'permissions/index.ts'),join(extensions,'index.ts'),...(withWeb?[webPath]:[])],
+  });
+  await loader.reload();assert.deepEqual(loader.getExtensions().errors,[]);
+  const sm=sdk.SessionManager.create(cwd,join(dir,'sessions'));sm.appendMessage({role:'user',content:'Main fixture initialized',timestamp:1});
+  const {session}=await sdk.createAgentSession({cwd,agentDir,modelRuntime:runtime,model:runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:settings,resourceLoader:loader,sessionManager:sm});
+  await session.bindExtensions({mode:'rpc',uiContext:{notify:(...args)=>notifications.push(args),setStatus(){},confirm:async()=>{confirms++;throw new Error('Child must never open root approval UI');}}});
+  t.after(async()=>{await session.extensionRunner.emit({type:'session_shutdown',reason:'quit'});session.dispose();rmSync(dir,{recursive:true,force:true});});
+  if(initialize)await session.prompt('Initialize ordinary main instructions, do not delegate yet.');
+  const call=async(name,args={})=>{const tool=session.agent.state.tools.find(t=>t.name===name);assert.ok(tool,name);return tool.execute(`fixture-${name}-${Date.now()}`,args);};
+  const records=()=>restoreRegistry(sm.getBranch(),sm.getSessionId());
+  return {dir,cwd,agentDir,session,sm,call,records,requests,notifications,runtime,settings,confirms:()=>confirms};
+}
+test('real loaded extension: incremental results wake main before unrelated child finishes',async t=>{
+  let release;
+  const slow=new Promise(r=>release=r);
+  const f=await setup(t,async(path,_ctx,options)=>{
+    if(path.endsWith('/slow')) await Promise.race([slow,new Promise(r=>options.signal.addEventListener('abort',r,{once:true}))]);
+    return done(`Result from ${path}`);
+  });
+  await f.call('agent_spawn',{path:'slow',role:'reviewer',task:'Long independent review',context:'fresh'});
+  await f.call('agent_spawn',{path:'fast',role:'reviewer',task:'Short independent review',context:'fresh'});
+  await until(()=>f.sm.getBranch().some(e=>e.type==='custom_message'&&e.customType===RESULT));
+  assert.equal(f.records().find(t=>t.path==='/root/slow').state,'running');
+  assert.equal(f.records().find(t=>t.path==='/root/fast').state,'completed');
+  assert.match(JSON.stringify(f.requests),/ROOT_REPO_INSTRUCTIONS/);
+  assert.equal(f.confirms(),0);
+  release();await until(()=>f.records().every(t=>t.state==='completed'));await f.session.waitForIdle();
+  const ids=f.sm.getBranch().filter(e=>e.type==='custom_message'&&e.customType===RESULT).flatMap(e=>e.details.ids);
+  assert.equal(new Set(ids).size,ids.length,'no duplicate result delivery');
+});
+test('child web bridge preserves root hooks but never forwards nested approval UI',async t=>{
+  const f=await setup(t,(_path,context)=>context.messages.some(m=>m.role==='toolResult'&&m.toolName==='fetch_content')?done('Blocked action handed to main'):{...done(''),content:[{type:'toolCall',id:'fetch',name:'fetch_content',arguments:{url:'https://fixture.invalid'}}],stopReason:'toolUse'},true);
+  await f.call('agent_spawn',{path:'research',role:'researcher',task:'Use the available fetch adapter',context:'fresh'});
+  await until(()=>f.records()[0]?.state==='completed');
+  assert.equal(f.confirms(),0);
+  const thread=f.records()[0], child=sdk.SessionManager.open(thread.sessionFile);
+  const result=child.getBranch().find(e=>e.type==='message'&&e.message.role==='toolResult'&&e.message.toolName==='fetch_content');
+  assert.match(JSON.stringify(result),/Child actions cannot open approval UI/);
+});
+test('busy main receives a retained result after settlement changes the live context object',async t=>{
+  let releaseChild,releaseMain,mainBusy=false;
+  const childGate=new Promise(r=>releaseChild=r),mainGate=new Promise(r=>releaseMain=r);
+  const f=await setup(t,async()=>{await childGate;return done('child finished while main was busy');},false,async context=>{
+    if(!mainBusy&&JSON.stringify(context.messages.at(-1)).includes('BUSY_ROOT_TURN')){mainBusy=true;await mainGate;}return done('main result');
+  });
+  await f.call('agent_spawn',{path:'r',role:'reviewer',task:'Independent review',context:'fresh'});
+  const busy=f.session.prompt('BUSY_ROOT_TURN');await until(()=>mainBusy);releaseChild();await until(()=>f.records()[0]?.state==='completed');
+  await new Promise(r=>setTimeout(r,15));releaseMain();await busy;
+  await until(()=>f.sm.getBranch().some(e=>e.type==='custom_message'&&e.customType===RESULT));await f.session.waitForIdle();
+  assert.match(JSON.stringify(f.requests.at(-1)),/Retained helper agents/,'structured guidance survives custom-message continuation');
+});
+test('real main write/shell gates include user bash while a prepared writer is active',async t=>{
+  let release;const gate=new Promise(r=>release=r);
+  const f=await setup(t,async(_path,_ctx,options)=>{await Promise.race([gate,new Promise(r=>options.signal.addEventListener('abort',r,{once:true}))]);return done('writer handoff');},false,context=>{
+    const last=JSON.stringify(context.messages.at(-1));
+    if(last.includes('TRY_ROOT_WRITE'))return {...done(''),content:[{type:'toolCall',id:`write-${Date.now()}`,name:'write',arguments:{path:last.includes('AFTER')?'main-can-write-now':'must-not-write',content:'fixture'}}],stopReason:'toolUse'};
+    return done('main finished');
+  });
+  const git=(...args)=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
+  const base=git('rev-parse','HEAD'),work=join(f.dir,'prepared-work');git('worktree','add','-b','worker',work,base);
+  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Bounded change',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='running');
+  await f.session.prompt('TRY_ROOT_WRITE');
+  const blocked=f.sm.getBranch().findLast(e=>e.type==='message'&&e.message.role==='toolResult'&&e.message.toolName==='write');
+  assert.match(JSON.stringify(blocked),/Writer ownership/);assert.equal(existsSync(join(f.cwd,'must-not-write')),false);
+  const command='printf bad > user-must-not-write';
+  const interception=await f.session.extensionRunner.emitUserBash({type:'user_bash',command,cwd:f.cwd,excludeFromContext:false});
+  const shell=await f.session.executeBash(command,undefined,{operations:interception?.operations});assert.equal(shell.exitCode,1);assert.equal(existsSync(join(f.cwd,'user-must-not-write')),false);
+  const read=await f.call('read',{path:'AGENTS.md'});assert.match(JSON.stringify(read),/ROOT_REPO_INSTRUCTIONS/);
+  release();await until(()=>f.records()[0]?.state==='completed');await f.session.waitForIdle();
+  await f.session.prompt('TRY_ROOT_WRITE_AFTER');assert.equal(existsSync(join(f.cwd,'main-can-write-now')),true);
+});
+test('fork launch uses public read-only parent APIs and includes history without inheriting the root system prompt',async t=>{
+  const f=await setup(t,()=>done('fork result'));await f.session.prompt('FORK_CONTEXT_CANARY');
+  await f.call('agent_spawn',{path:'forked',role:'reviewer',task:'Investigate the frozen discussion',context:'fork'});
+  await until(()=>f.records()[0]?.state==='completed');
+  const child=sdk.SessionManager.open(f.records()[0].sessionFile);
+  assert.match(JSON.stringify(child.buildSessionContext().messages),/FORK_CONTEXT_CANARY/);
+  const childRequest=f.requests.find(ctx=>JSON.stringify(ctx.messages.filter(m=>m.role==='system')).includes('You are /root/forked'));
+  assert.ok(childRequest);assert.doesNotMatch(JSON.stringify(childRequest.messages.filter(m=>m.role==='system')),/Retained helper agents/);
+});
+test('failed ownership in a second main runtime blocks model writes and host-dispatched user shell',async t=>{
+  let release;const gate=new Promise(r=>release=r);
+  const f=await setup(t,async(_path,_ctx,options)=>{await Promise.race([gate,new Promise(r=>options.signal.addEventListener('abort',r,{once:true}))]);return done('writer finished');},false,context=>{
+    if(JSON.stringify(context.messages.at(-1)).includes('TRY_SECOND_OWNER_WRITE'))return {...done(''),content:[{type:'toolCall',id:'second-write',name:'write',arguments:{path:'second-owner-must-not-write',content:'bad'}}],stopReason:'toolUse'};
+    return done('main');
+  });
+  const git=(...args)=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
+  const base=git('rev-parse','HEAD'),work=join(f.dir,'owned-worktree');git('worktree','add','-b','worker',work,base);
+  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Keep the writer slot',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='running');
+  const loader=new sdk.DefaultResourceLoader({cwd:f.cwd,agentDir:f.agentDir,settingsManager:f.settings,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,additionalExtensionPaths:[join(parentExtensions,'permissions/index.ts'),join(extensions,'index.ts')]});
+  await loader.reload();const sm=sdk.SessionManager.open(f.sm.getSessionFile());
+  const {session:second}=await sdk.createAgentSession({cwd:f.cwd,agentDir:f.agentDir,modelRuntime:f.runtime,model:f.runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:f.settings,resourceLoader:loader,sessionManager:sm});
+  try{
+    await second.bindExtensions({mode:'rpc',uiContext:{notify(){},setStatus(){}}});
+    await second.prompt('TRY_SECOND_OWNER_WRITE');assert.equal(existsSync(join(f.cwd,'second-owner-must-not-write')),false);
+    assert.match(JSON.stringify(sm.getBranch().findLast(e=>e.type==='message'&&e.message.role==='toolResult'&&e.message.toolName==='write')),/mutations fail closed/);
+    const command='printf bad > second-shell-must-not-write', interception=await second.extensionRunner.emitUserBash({type:'user_bash',command,cwd:f.cwd,excludeFromContext:false});
+    const shell=await second.executeBash(command,undefined,{operations:interception.operations});assert.equal(shell.exitCode,1);assert.equal(existsSync(join(f.cwd,'second-shell-must-not-write')),false);
+  }finally{await second.extensionRunner.emit({type:'session_shutdown',reason:'quit'});second.dispose();}
+  release();await until(()=>f.records()[0]?.state==='completed');
+});
+test('displayed reports/output strip terminal and bidi controls without rewriting the native transcript',async t=>{
+  const raw='fixture-output\x1b[2J\x1b]52;c;unsafe\x07\u061c\u202e';
+  const f=await setup(t,()=>done(raw));await f.call('agent_spawn',{path:'display',role:'reviewer',task:'Return fixture output',context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
+  await f.session.prompt('/agents output /root/display');
+  const displayed=f.notifications.find(args=>String(args[0]).includes('fixture-output'))?.[0];assert.ok(displayed);assert.doesNotMatch(displayed,/\x1b|\p{Bidi_Control}/u);
+  const notice=f.sm.getBranch().find(e=>e.type==='custom'&&e.customType==='agents:notice.v1');assert.doesNotMatch(notice.data.notice.content,/\x1b|\p{Bidi_Control}/u);
+  const native=sdk.SessionManager.open(f.records()[0].sessionFile).buildSessionContext().messages.findLast(m=>m.role==='assistant');assert.equal(native.content[0].text,raw);
+});
+test('manual reviewer spawning creates unique retained conversations without silently reusing them',async t=>{
+  const f=await setup(t,()=>done('manual review'));
+  await f.session.prompt('/agents spawn reviewer -- Inspect source without edits');await until(()=>f.records()[0]?.state==='completed');
+  const first=f.records()[0];await f.session.prompt('/agents spawn reviewer -- A separate independent review');await until(()=>f.records().length===2&&f.records().every(r=>r.state==='completed'));
+  assert.deepEqual(f.records().map(r=>r.path),['/root/reviewer','/root/reviewer-2']);assert.equal(f.records()[0].sessionFile,first.sessionFile);assert.equal(f.records()[0].id,first.id);
+  await f.session.prompt('/agents spawn reviewer --name reviewer -- Must not overwrite');assert.equal(f.records().length,2);assert.match(String(f.notifications.at(-1)[0]),/not be overwritten/);
+  await f.session.prompt('/agents stop help');assert.match(String(f.notifications.at(-1)[0]),/Cooperatively stop/);assert.equal(f.records().length,2);
+});
+test('fresh manual web launch is REQUESTED via normal main prompt before a backend receipt and preserves policy hooks',async t=>{
+  let release;const gate=new Promise(r=>release=r);
+  const f=await setup(t,(_path,context)=>context.messages.some(m=>m.role==='toolResult'&&m.toolName==='fetch_content')?done('web blocked action reported'):{...done(''),content:[{type:'toolCall',id:'fetch-ui',name:'fetch_content',arguments:{url:'https://fixture.invalid'}}],stopReason:'toolUse'},true,async (context,options)=>{
+    const last=context.messages.at(-1),body=typeof last?.content==='string'?last.content:(last?.content??[]).filter(c=>c.type==='text').map(c=>c.text).join('\n');
+    if(body.startsWith('[agents-ui-request:')){await Promise.race([gate,new Promise(r=>options.signal.addEventListener('abort',r,{once:true}))]);const payload=JSON.parse(body.split('\nPayload:\n')[1]);return {...done(''),content:[{type:'toolCall',id:'manual-web-spawn',name:payload.action,arguments:payload.args}],stopReason:'toolUse'};}return done('main');
+  },false);
+  await f.session.prompt('/agents spawn researcher -- Investigate the public API');await until(()=>f.requests.length>0);
+  assert.equal(f.records().length,0);await f.session.prompt('/agents status');assert.match(String(f.notifications.at(-1)[0]),/REQUESTED/);
+  const first=JSON.stringify(f.requests[0]);assert.match(first,/ROOT_REPO_INSTRUCTIONS/);assert.match(first,/Retained helper agents/);
+  release();await until(()=>f.records()[0]?.state==='completed');assert.equal(f.records()[0].path,'/root/researcher');assert.equal(f.confirms(),0);
+  await f.session.prompt('/agents status');const status=JSON.parse(f.notifications.at(-1)[0]);assert.deepEqual(status.launchRequests,[]);
+  const child=sdk.SessionManager.open(f.records()[0].sessionFile);assert.match(JSON.stringify(child.getBranch()),/Child actions cannot open approval UI/);
+});
+test('a delivered UI request with no backend launch is labeled NOT STARTED, not running',async t=>{
+  const f=await setup(t,()=>done('not expected'),true,()=>done('Cannot launch; main explained the blocker.'),false);
+  await f.session.prompt('/agents spawn researcher -- Investigate the API');await until(()=>f.requests.length>0);await f.session.waitForIdle();
+  await f.session.prompt('/agents status');const status=JSON.parse(f.notifications.at(-1)[0]);assert.deepEqual(status.threads,[]);assert.match(status.launchRequests[0].status,/NOT STARTED/);
+});
+test('busy-main dequeue/abort settles an undelivered UI request and permits retrying its explicit name',async t=>{
+  let busyStarted=false;
+  const f=await setup(t,()=>done('replacement helper completed'),true,async(context,options)=>{
+    const last=context.messages.at(-1),body=typeof last?.content==='string'?last.content:(last?.content??[]).filter(c=>c.type==='text').map(c=>c.text).join('\n');
+    if(body==='KEEP_MAIN_BUSY'){busyStarted=true;await new Promise(r=>options.signal.addEventListener('abort',r,{once:true}));return done('main interrupted');}
+    if(body.startsWith('[agents-ui-request:')){const payload=JSON.parse(body.split('\nPayload:\n')[1]);return {...done(''),content:[{type:'toolCall',id:'retried-ui-launch',name:payload.action,arguments:payload.args}],stopReason:'toolUse'};}return done('main');
+  });
+  const busy=f.session.prompt('KEEP_MAIN_BUSY');await until(()=>busyStarted);
+  await f.session.prompt('/agents spawn researcher --name queued-web -- Original cancelled task');
+  await until(()=>f.session.getFollowUpMessages().some(message=>message.includes('Original cancelled task')));
+  const removed=f.session.clearQueue();assert.ok(removed.followUp.some(message=>message.includes('Original cancelled task')));
+  await f.session.abort();await busy.catch(()=>{});
+  await f.session.prompt('/agents status');const cancelled=JSON.parse(f.notifications.at(-1)[0]);assert.match(cancelled.launchRequests[0].status,/CANCELLED/);assert.equal(cancelled.launchRequests[0].settled,true);assert.deepEqual(cancelled.threads,[]);
+  await f.session.prompt('/agents spawn researcher --name queued-web -- Replacement explicit task');await until(()=>f.records()[0]?.state==='completed');
+  assert.equal(f.records()[0].path,'/root/queued-web');assert.equal(f.records()[0].task,'Replacement explicit task');assert.equal(f.records().length,1);
+});
+test('manual worker commands retain dirty-base rejection and never create or repair a workspace',async t=>{
+  const f=await setup(t,()=>done('not expected'));
+  const git=(...args)=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
+  const base=git('rev-parse','HEAD'),work=join(f.dir,'prepared space');git('worktree','add','-b','manual-worker',work,base);writeFileSync(join(f.cwd,'dirty-main'),'user work');
+  await f.session.prompt(`/agents spawn worker --cwd "${work}" --base ${base} -- Implement a change`);
+  assert.equal(f.records().length,0);assert.match(String(f.notifications.at(-1)[0]),/Main checkout is dirty/);assert.equal(existsSync(join(f.cwd,'dirty-main')),true);assert.equal(git('worktree','list','--porcelain').includes(work),true);
+});
+test('parent navigation stops old work before moving; old registry never leaks into new branch',async t=>{
+  const f=await setup(t,async(_path,_ctx,options)=>{await new Promise(r=>options.signal.addEventListener('abort',r,{once:true}));return done('stopped');});
+  const checkpoint=f.sm.getLeafId();
+  await f.call('agent_spawn',{path:'live',role:'reviewer',task:'Remain active',context:'fresh'});await until(()=>f.records()[0]?.state==='running');
+  await f.session.extensionRunner.emit({type:'session_before_tree',preparation:{targetId:checkpoint,oldLeafId:f.sm.getLeafId(),commonAncestorId:checkpoint,entriesToSummarize:[],userWantsSummary:false},signal:new AbortController().signal});
+  f.sm.branch(checkpoint);
+  await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:checkpoint,fromExtension:false});
+  assert.deepEqual(f.records(),[],'new checkpoint must not acquire the previous live tree');
+  const status=await f.call('agent_status');assert.deepEqual(status.details,[]);
+});

@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { sdk, importTS, tuiModule, fixture, reader, flush } from './helpers.mjs';
+const { cleanText, transcriptComponents, openViewer, viewerRows, panelRule, panelRow }=await importTS('../ui.ts');
+sdk.initTheme('dark',false);
+const theme={fg:(_color,text)=>text,bg:(_color,text)=>text};
+const tui={terminal:{rows:24},requestRender(){}};
+test('viewer sanitizes terminal/bidi content and uses bounded native tool renderers',()=>{
+  assert.equal(cleanText('\x1b[2Junsafe\x1b]0;title\x07\u202etext'),'unsafetext');
+  const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
+  const messages=[{role:'user',content:'Question 日本語'}, {role:'assistant',content:[{type:'text',text:'**Answer** \x1b[2J'},{type:'toolCall',id:'r',name:'read',arguments:{path:'code.ts'}}],api:'openai-completions',provider:'fixture',model:'test',stopReason:'toolUse',timestamp:1,usage}, {role:'toolResult',toolName:'read',toolCallId:'r',content:[{type:'text',text:'const answer = 42;\n'.repeat(12)}],isError:false,timestamp:2}];
+  const original=structuredClone(messages), components=transcriptComponents(messages,tui,'/tmp',false);
+  for(const width of [12,40,80]){
+    const lines=components.flatMap(c=>c.render(width));assert.ok(lines.length);assert.ok(lines.every(l=>tuiModule.visibleWidth(l)<=width));assert.ok(lines.every(l=>!l.includes('\x1b[2J')));
+  }
+  assert.deepEqual(messages,original);
+});
+test('explicit viewer navigates tree/transcript and steering without changing session ownership',async()=>{
+  const f=fixture();await f.tree.spawn('/root',reader('review'));await flush();let component, complete;
+  const ctx={mode:'tui',ui:{custom:async factory=>{await new Promise(resolve=>{complete=resolve;component=factory(tui,theme,{},()=>resolve());});},notify(){}}};
+  let transcriptReads=0;
+  const viewing=openViewer(ctx,f.tree,()=>{transcriptReads++;return [{role:'user',content:'task'},{role:'assistant',content:[{type:'text',text:'live answer'}],api:'openai-completions',provider:'fixture',model:'test',stopReason:'stop',timestamp:1}];},()=>true);
+  component.focused=true;assert.match(component.render(60).join('\n'),/review/);
+  component.handleInput('\r');assert.match(component.render(60).join('\n'),/Message:/);component.render(60);assert.equal(transcriptReads,1,'unchanged transcript layout is cached');
+  component.handleInput('inspect edge case');component.handleInput('\r');await flush();
+  assert.equal(f.drivers.get('/root/review').enqueued.at(-1).text,'inspect edge case');
+  component.handleInput('\x1b');assert.match(component.render(60).join('\n'),/AGENT TREE/);
+  component.handleInput('\x1b');await viewing;component.dispose();await f.tree.suspend();
+});
+test('viewer separates retained threads, requests and new roles, preserving real hierarchy',async()=>{
+  const f=fixture();await f.tree.spawn('/root',reader('a'));await f.tree.spawn('/root',reader('b'));await flush();await f.tree.spawn('/root/a',reader('late'));await flush();
+  const roles=Object.values(f.tree.options.settings.roles),rows=viewerRows(f.tree.list(),roles,[{id:'req',path:'/root/requested',role:'researcher',status:'REQUESTED'}]);
+  assert.deepEqual(rows.filter(r=>r.path).map(r=>r.path),['/root/a','/root/a/late','/root/b']);
+  assert.equal(rows.filter(r=>r.role).length,4);assert.ok(rows.find(r=>r.request).group.includes('NOT AGENTS'));assert.ok(rows.filter(r=>r.role).every(r=>r.group.includes('START NEW')));
+  await f.tree.suspend();
+});
+test('new-role selection closes the viewer before launching any task dialog',async()=>{
+  const f=fixture();let component;
+  const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};
+  const viewing=openViewer(ctx,f.tree,()=>[],()=>true,{roles:()=>[f.tree.options.settings.roles.reviewer]});
+  assert.match(component.render(80).join('\n'),/NEW READ-ONLY/);component.handleInput('\r');assert.deepEqual(await viewing,{kind:'spawn',role:'reviewer'});component.dispose();assert.equal(f.tree.list().length,0);
+});
+test('theme-native frame padding handles ANSI, CJK and narrow widths',()=>{
+  const calls=[],palette={fg:(color,text)=>{calls.push(['fg',color]);return text;},bg:(color,text)=>{calls.push(['bg',color]);return text;}};
+  for(const width of [0,1,2,3,4,8,20,80]){
+    for(const edge of ['top','middle','bottom'])assert.ok(tuiModule.visibleWidth(panelRule(palette,width,'accent','AGENT TREE 日本語',edge))<=width);
+    const line=panelRow(palette,width,'borderAccent','\x1b[31m日本語🙂 colored\x1b[39m','customMessageBg');assert.ok(tuiModule.visibleWidth(line)<=width);if(width>=4)assert.equal(tuiModule.visibleWidth(line),width);
+  }
+  assert.ok(calls.some(([kind,color])=>kind==='bg'&&color==='customMessageBg'));
+});
+test('tree/chat frames stay within resized viewports, distinguish targets and preserve input focus',async()=>{
+  const f=fixture();await f.tree.spawn('/root',reader('researcher'));await flush();let component;
+  const colors=[],palette={fg:(color,text)=>{colors.push(color);return text;},bg:(color,text)=>{colors.push(color);return text;}};
+  const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,palette,{},resolve);}),notify(){}}};
+  const viewing=openViewer(ctx,f.tree,()=>[{role:'user',content:'Question 日本語'},{role:'assistant',content:[{type:'text',text:'A bounded helper answer.'}],api:'openai-completions',provider:'fixture',model:'test',stopReason:'stop',timestamp:1}],()=>true);
+  component.focused=true;
+  let treeLines=component.render(80);assert.match(treeLines[0],/AGENT TREE/);assert.match(treeLines.join('\n'),/not main chat/);assert.ok(treeLines.every(line=>tuiModule.visibleWidth(line)===80));assert.ok(colors.includes('selectedBg'));
+  component.handleInput('\r');const chatLines=component.render(80);assert.match(chatLines[0],/HELPER CHAT/);assert.match(chatLines.join('\n'),/TO \/root\/researcher/);assert.ok(colors.includes('borderAccent'));assert.ok(chatLines.some(line=>line.includes(tuiModule.CURSOR_MARKER)));
+  for(const rows of [1,3,5,8,12,16,24])for(const width of [0,1,3,4,8,12,20,40,80]){
+    tui.terminal.rows=rows;const lines=component.render(width);assert.ok(lines.length<=Math.max(1,rows-3),`${width}x${rows}: too many lines`);assert.ok(lines.every(line=>tuiModule.visibleWidth(line)<=width),`${width}x${rows}: too wide`);
+  }
+  tui.terminal.rows=24;component.handleInput('\t');assert.match(component.render(80).join('\n'),/BROWSE HELPER/);component.handleInput('\x1b');assert.match(component.render(80)[0],/AGENT TREE/);
+  for(const rows of [1,5,12,24]){tui.terminal.rows=rows;assert.ok(component.render(40).length<=Math.max(1,rows-3));}
+  tui.terminal.rows=24;component.handleInput('\x1b');await viewing;component.dispose();await f.tree.suspend();
+});
+test('non-TUI viewer falls back to explicit data tools instead of claiming a custom UI',async()=>{
+  let notice='';await openViewer({mode:'rpc',ui:{notify:v=>notice=v}},fixture().tree,()=>[],()=>true);assert.match(notice,/agent_status/);
+});

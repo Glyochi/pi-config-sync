@@ -1,6 +1,32 @@
-/** Retained cross-extension input event and durable timing entry. Unknown legacy fields are ignored. */
+/** Small live contracts. Unknown legacy timing fields are ignored. */
 export const CHATBOX_TIMING_ENTRY_TYPE = "chatbox-status-timing";
 export const ASK_USER_BLOCKED_EVENT = "rpiv:ask-user:blocked";
+/** Synchronous, session-scoped query to the existing deterministic policy owner. */
+export const PERMISSIONS_CHECK_EVENT = "permissions:check.v1";
+export const PERMISSIONS_CHILD_CALL_EVENT = "permissions:child-call.v1";
+export interface PermissionChildCall {
+	schemaVersion: 1;
+	sessionId: string;
+	path: string;
+	execute: () => Promise<unknown>;
+	respond: (result: Promise<unknown>) => void;
+}
+export function isPermissionChildCall(value: unknown): value is PermissionChildCall {
+	return isRecord(value) && value.schemaVersion === 1 && isNonEmptyString(value.sessionId) && isNonEmptyString(value.path) &&
+		typeof value.execute === "function" && typeof value.respond === "function";
+}
+export type PermissionAnswer = { kind: "allow" } | { kind: "ask" | "block"; reason: string };
+export interface PermissionQuery {
+	schemaVersion: 1;
+	sessionId: string;
+	toolName: string;
+	input: Record<string, unknown>;
+	respond: (answer: PermissionAnswer) => void;
+}
+export function isPermissionQuery(value: unknown): value is PermissionQuery {
+	return isRecord(value) && value.schemaVersion === 1 && isNonEmptyString(value.sessionId) &&
+		isNonEmptyString(value.toolName) && isRecord(value.input) && typeof value.respond === "function";
+}
 export interface TimingEntryData {
 	schemaVersion: 1;
 	durationMs: number;

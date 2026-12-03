@@ -1,0 +1,5 @@
+{
+  "maxActive": 4,
+  "maxRetained": 32,
+  "roles": {}
+}
