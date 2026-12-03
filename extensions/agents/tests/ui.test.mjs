@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { sdk, importTS, tuiModule, fixture, reader, flush } from './helpers.mjs';
 const { cleanText, transcriptComponents, openViewer, viewerRows, panelRule, panelRow }=await importTS('../ui.ts');
 sdk.initTheme('dark',false);
 const theme={fg:(_color,text)=>text,bg:(_color,text)=>text};
 const tui={terminal:{rows:24},requestRender(){}};
+function resolvedTheme(name){
+  const source=JSON.parse(readFileSync(new URL(`../../../themes/${name}.json`,import.meta.url),'utf8'));
+  const color=token=>{const value=source.colors[token];return source.vars[value]??value;};
+  const code=(mode,token)=>{const hex=color(token);assert.match(hex,/^#[\da-f]{6}$/i,`${name}.${token} resolves to a concrete RGB color`);const rgb=hex.slice(1).match(/../g).map(part=>parseInt(part,16));return `\x1b[${mode};2;${rgb.join(';')}m`;};
+  return {color,fgCode:token=>code(38,token),bgCode:token=>code(48,token),fg:(token,text)=>`${code(38,token)}${text}\x1b[39m`,bg:(token,text)=>`${code(48,token)}${text}\x1b[49m`};
+}
 test('viewer sanitizes terminal/bidi content and uses bounded native tool renderers',()=>{
   assert.equal(cleanText('\x1b[2Junsafe\x1b]0;title\x07\u202etext'),'unsafetext');
   const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
@@ -66,6 +73,43 @@ test('viewer separates retained threads, requests and new roles, preserving real
   const legacyRow=viewerRows([...f.tree.list(),legacy],roles).find(r=>r.path==='/root/legacy');assert.match(legacyRow.label,/MODE UNKNOWN · legacy/);assert.doesNotMatch(legacyRow.label,/\[(FRESH|FORK)\]/);
   assert.equal(rows.filter(r=>r.role).length,4);assert.ok(rows.find(r=>r.request).group.includes('NOT AGENTS'));assert.ok(rows.filter(r=>r.role).every(r=>r.group.includes('START NEW')));
   await f.tree.suspend();
+});
+test('tree category headings and selected rows use distinct resolved colors in both shipped themes',async t=>{
+  const f=fixture();await f.tree.spawn('/root',reader('existing'));await flush();let component;
+  t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
+  const roles=Object.values(f.tree.options.settings.roles),requests=[{id:'request',path:'/root/pending',role:'researcher',status:'REQUESTED'}];
+  const rows=viewerRows(f.tree.list(),roles,requests),categories=[
+    {row:rows.find(row=>row.path),token:'customMessageText'},
+    {row:rows.find(row=>row.request),token:'warning'},
+    {row:rows.find(row=>row.role),token:'success'},
+  ];
+  assert.ok(categories.every(category=>category.row));
+  for(const name of ['neon-green','opencode']){
+    const palette=resolvedTheme(name),categoryColors=categories.map(category=>palette.color(category.token)),selectedBg=palette.color('selectedBg');
+    assert.equal(new Set(categoryColors).size,3,`${name} category colors resolve distinctly`);
+    assert.ok(!categoryColors.includes(selectedBg),`${name} selected background differs from category foregrounds`);
+    const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,palette,{},resolve);}),notify(){}}};
+    const viewing=openViewer(ctx,f.tree,()=>[],()=>true,{roles:()=>roles,requests:()=>requests});
+    const full=component.render(240);
+    for(const {row,token} of categories){
+      const heading=full.find(line=>line.includes(row.group));
+      assert.ok(heading?.includes(`${palette.fgCode(token)}${row.group}`),`${name} colors ${row.group} with resolved ${palette.color(token)}`);
+    }
+    const oldRows=tui.terminal.rows;
+    try{
+      for(let index=0;index<categories.length;index++){
+        const {row,token}=categories[index],label=cleanText(row.label),selected=component.render(240).find(line=>line.includes(`${palette.fgCode(token)}> ${label}`));
+        assert.ok(selected,`${name} selected ${row.group} row keeps its marker and label in the resolved foreground`);
+        assert.ok(selected.includes(palette.bgCode('selectedBg')),`${name} selected ${row.group} row keeps the resolved selected background ${selectedBg}`);
+        tui.terminal.rows=12;
+        const compact=component.render(40),compactSelection=compact.find(line=>line.includes(`${palette.fgCode(token)}${label.slice(0,6)}`));
+        assert.ok(compactSelection,`${name} compact selection displays ${row.group} in resolved foreground ${palette.color(token)}`);
+        tui.terminal.rows=24;
+        if(index<categories.length-1)component.handleInput('\x1b[B');
+      }
+    }finally{tui.terminal.rows=oldRows;}
+    component.handleInput('\x03');await viewing;component.dispose();component=undefined;
+  }
 });
 test('new-role selection closes the viewer before launching any task dialog',async()=>{
   const f=fixture();let component;
