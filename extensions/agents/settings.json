@@ -1,5 +1,9 @@
 {
   "maxActive": 4,
   "maxRetained": 32,
-  "roles": {}
+  "roles": {
+    "worker": {
+      "model": "openai-codex/gpt-6-luna"
+    }
+  }
 }
