@@ -83,15 +83,16 @@ test('quota footer passively combines Codex headers and stream metadata and clea
     assert.match(latestStatus(), /5h 65% left/);
     assert.match(latestStatus(), /7d 40% left/);
 
-    // The next provider request is a fresh boundary: no previous-window data carries over.
+    // Keep the last report visible while the next Codex response refreshes it.
+    const previousStatus = latestStatus();
     await f.emit('before_provider_request');
-    assert.equal(latestStatus(), undefined);
-    assert.equal(intervals.size, 0);
+    assert.equal(latestStatus(), previousStatus);
+    assert.equal(intervals.size, 1);
     await f.emit('after_provider_response', { status: 200, headers: {} });
     await f.emit('provider_stream_event', {
       provider: 'openai-codex', model: 'gpt-6-luna', data: { type: 'response.created' },
     });
-    assert.equal(latestStatus(), undefined);
+    assert.equal(latestStatus(), previousStatus);
 
     // A provider/model switch clears immediately and ignores later Codex data.
     await f.emit('model_select', {

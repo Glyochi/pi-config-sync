@@ -33,9 +33,10 @@ The helper implementation is local; neither upstream subagent package is loaded.
   no custom mode/plan/permission composer display remains. Ctrl+C and questionnaire
   collapse/expand still work; other dialogs are unchanged.
 - `extensions/usage-footer/` passively displays Codex quota windows from normal HTTP
-  response headers and `codex.rate_limits` stream events. It makes no quota/auth
-  requests; if neither source reports quota, the footer shows no quota status. The
-  provider reports percentages, not a remaining-token count.
+  response headers and `codex.rate_limits` stream events. It keeps the last valid
+  reading visible while a new response refreshes it, clearing on provider/session
+  change or reset expiry. It makes no quota/auth requests; before any report arrives,
+  no quota status is shown. The provider reports percentages, not a remaining-token count.
 - `/permissions status|reload|check` uses the existing deterministic rules without
   a classifier, modes, bypasses, repetition state, audit logging, or delegated
   approval forwarding. Supported helper calls query that same policy; child asks

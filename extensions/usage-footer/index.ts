@@ -95,18 +95,19 @@ export default function usageFooter(pi: ExtensionAPI): void {
 
 	pi.on("model_select", (event, ctx) => {
 		activeContext = ctx.mode === "tui" ? ctx : undefined;
+		const previousProvider = activeProvider;
 		activeProvider = event.model.provider;
 		requestProvider = undefined;
-		clearSnapshot(ctx);
+		if (activeProvider !== previousProvider || activeProvider !== CODEX_PROVIDER) clearSnapshot(ctx);
 	});
 
-	// This is the boundary for one normal provider response. It runs before either
-	// response headers or stream events and deliberately does not inspect the payload.
+	// Track the provider for this response, but keep the last valid reading visible
+	// while it refreshes. This event runs before either data source and ignores payload/auth.
 	pi.on("before_provider_request", (_event, ctx) => {
 		activeContext = ctx.mode === "tui" ? ctx : undefined;
 		activeProvider = ctx.model?.provider;
 		requestProvider = activeProvider;
-		clearSnapshot(ctx);
+		if (activeProvider !== CODEX_PROVIDER) clearSnapshot(ctx);
 	});
 
 	pi.on("after_provider_response", (event, ctx) => {
