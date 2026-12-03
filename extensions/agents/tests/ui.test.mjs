@@ -24,8 +24,8 @@ test('explicit viewer navigates tree/transcript and steering without changing se
   component.handleInput('\r');assert.match(component.render(60).join('\n'),/Message:/);component.render(60);assert.equal(transcriptReads,1,'unchanged transcript layout is cached');
   component.handleInput('inspect edge case');component.handleInput('\r');await flush();
   assert.equal(f.drivers.get('/root/review').enqueued.at(-1).text,'inspect edge case');
-  component.handleInput('\x1b');assert.match(component.render(60).join('\n'),/AGENT TREE/);
-  component.handleInput('\x1b');await viewing;component.dispose();await f.tree.suspend();
+  component.handleInput('\x03');assert.match(component.render(60).join('\n'),/AGENT TREE/);
+  component.handleInput('\x03');await viewing;component.dispose();await f.tree.suspend();
 });
 test('viewer separates retained threads, requests and new roles, preserving real hierarchy',async()=>{
   const f=fixture();await f.tree.spawn('/root',reader('a'));await f.tree.spawn('/root',reader('b'));await flush();await f.tree.spawn('/root/a',reader('late'));await flush();
@@ -39,6 +39,30 @@ test('new-role selection closes the viewer before launching any task dialog',asy
   const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};
   const viewing=openViewer(ctx,f.tree,()=>[],()=>true,{roles:()=>[f.tree.options.settings.roles.reviewer]});
   assert.match(component.render(80).join('\n'),/NEW READ-ONLY/);component.handleInput('\r');assert.deepEqual(await viewing,{kind:'spawn',role:'reviewer'});component.dispose();assert.equal(f.tree.list().length,0);
+});
+for(const [encoding,back] of [['legacy','\x03'],['CSI-u','\x1b[99;5u']])test(`viewer uses ${encoding} Ctrl+C only for back/exit and leaves helpers running`,async t=>{
+  const f=fixture();await f.tree.spawn('/root',reader('review'));await flush();let component,closed=0;
+  t.after(async()=>{component?.dispose();await f.tree.suspend();});
+  const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},result=>{closed++;component.dispose();resolve(result);});}),notify(){}}};
+  const viewing=openViewer(ctx,f.tree,()=>[],()=>true),before=structuredClone(f.tree.list()),driver=f.drivers.get('/root/review');
+  component.focused=true;
+  const unchanged=()=>{assert.deepEqual(f.tree.list(),before);assert.equal(driver.disposed,false);assert.equal(driver.enqueued.length,0);};
+  for(const escape of ['\x1b','\x1b[27u']){component.handleInput(escape);assert.match(component.render(80)[0],/AGENT TREE/);assert.equal(closed,0);}
+  assert.match(component.render(80).join('\n'),/Ctrl\+C MAIN.*helpers unaffected/);
+  component.handleInput('\r');component.handleInput('unsent draft');
+  for(const escape of ['\x1b','\x1b[27u']){
+    component.handleInput(escape);const text=component.render(80).join('\n');
+    assert.match(text,/HELPER CHAT/);assert.match(text,/unsent draft/);assert.equal(closed,0);
+  }
+  assert.match(component.render(80).join('\n'),/Ctrl\+C TREE.*helpers unaffected/);unchanged();
+  component.handleInput('\t');assert.match(component.render(80).join('\n'),/BROWSE HELPER/);
+  component.handleInput('\x1b');assert.match(component.render(80).join('\n'),/BROWSE HELPER/);
+  component.handleInput(back);assert.match(component.render(80)[0],/AGENT TREE/);assert.equal(closed,0);unchanged();
+  const rows=tui.terminal.rows;try{tui.terminal.rows=12;assert.match(component.render(40).join('\n'),/Ctrl\+C MAIN/);}finally{tui.terminal.rows=rows;}
+  component.handleInput('\r');assert.match(component.render(80)[0],/HELPER CHAT/);
+  component.handleInput(back);assert.match(component.render(80)[0],/AGENT TREE/);unchanged();
+  component.handleInput(back);assert.equal(await viewing,undefined);assert.equal(closed,1);unchanged();
+  assert.equal(f.tree.get('/root','review').state,'running');
 });
 test('theme-native frame padding handles ANSI, CJK and narrow widths',()=>{
   const calls=[],palette={fg:(color,text)=>{calls.push(['fg',color]);return text;},bg:(color,text)=>{calls.push(['bg',color]);return text;}};
@@ -59,9 +83,9 @@ test('tree/chat frames stay within resized viewports, distinguish targets and pr
   for(const rows of [1,3,5,8,12,16,24])for(const width of [0,1,3,4,8,12,20,40,80]){
     tui.terminal.rows=rows;const lines=component.render(width);assert.ok(lines.length<=Math.max(1,rows-3),`${width}x${rows}: too many lines`);assert.ok(lines.every(line=>tuiModule.visibleWidth(line)<=width),`${width}x${rows}: too wide`);
   }
-  tui.terminal.rows=24;component.handleInput('\t');assert.match(component.render(80).join('\n'),/BROWSE HELPER/);component.handleInput('\x1b');assert.match(component.render(80)[0],/AGENT TREE/);
+  tui.terminal.rows=24;component.handleInput('\t');assert.match(component.render(80).join('\n'),/BROWSE HELPER/);component.handleInput('\x03');assert.match(component.render(80)[0],/AGENT TREE/);
   for(const rows of [1,5,12,24]){tui.terminal.rows=rows;assert.ok(component.render(40).length<=Math.max(1,rows-3));}
-  tui.terminal.rows=24;component.handleInput('\x1b');await viewing;component.dispose();await f.tree.suspend();
+  tui.terminal.rows=24;component.handleInput('\x03');await viewing;component.dispose();await f.tree.suspend();
 });
 test('non-TUI viewer falls back to explicit data tools instead of claiming a custom UI',async()=>{
   let notice='';await openViewer({mode:'rpc',ui:{notify:v=>notice=v}},fixture().tree,()=>[],()=>true);assert.match(notice,/agent_status/);

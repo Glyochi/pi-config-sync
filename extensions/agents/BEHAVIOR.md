@@ -42,7 +42,9 @@ implementation plans are history, not additional authorization.
   recipient; preserve native colors, focus and bounded layout. Browsing never
   starts work. Inline steering is single-line; `/agents send <path>` without a
   message opens multiline composition. Recheck session/state after dialogs and
-  before acting: cancelled/stale forms launch nothing. Do not replace main's
+  before acting: cancelled/stale forms launch nothing. **Ctrl+C** returns chat →
+  tree → main without stopping helpers; **Escape is not a viewer binding**.
+  Stopping requires `/agents stop <path>` or `agent_stop`. Do not replace main's
   editor or intercept its arrows.
 
 ## Safety and recovery

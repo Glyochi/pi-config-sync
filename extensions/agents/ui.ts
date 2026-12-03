@@ -126,7 +126,8 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 			dispose() { this.finished = true; clearInterval(this.timer); }
 			invalidate() { this.bodyKey = ""; this.input.invalidate(); }
 			handleInput(data: string) {
-				if (matchesKey(data, Key.escape)) {
+				// Viewer navigation only; stopping helpers requires an explicit stop action.
+				if (matchesKey(data, Key.ctrl("c"))) {
 					if (this.selected) { this.selected = null; this.steering = false; this.focused = this._focused; }
 					else this.finish();
 				} else if (this.selected && matchesKey(data, Key.tab)) { this.steering = !this.steering; this.focused = this._focused; }
@@ -162,13 +163,13 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 						const thread = tree.get(ROOT, this.selected);
 						summary = `${thread.path} [${stateLabel(thread)}]`;
 						input = this.steering && !thread.uncertain ? this.input.render(Math.max(1, width >= 4 ? width - 4 : width))[0] : thread.uncertain ? "HOLD — inspect processes" : "Browse helper · Tab to send";
-					} catch (error) { summary = cleanText(String(error)); input = "Esc TREE"; }
+					} catch (error) { summary = cleanText(String(error)); input = "Ctrl+C TREE"; }
 				} else { const rows = this.rows(); summary = `Helpers of /root · ${tree.threads.size} retained`; input = cleanText(rows[this.selection]?.label ?? "No helpers"); }
 				const title = this.selected ? `HELPER CHAT · ${this.selected}` : "AGENT TREE";
 				if (width < 4 || height < 3) return (height === 1 ? [input] : [title, input]).slice(0, height).map(line => truncateToWidth(line, width, ""));
 				const available = height - 2;
-				const content = available === 1 ? [input] : [summary, input, this.selected ? "Esc TREE · Tab send/browse" : "Enter open/new · Esc MAIN"].slice(0, available);
-				return [panelRule(theme, width, color, title, "top"), ...content.map(line => panelRow(theme, width, color, line)), panelRule(theme, width, color, this.selected ? "Esc TREE" : "Esc MAIN", "bottom")];
+				const content = available === 1 ? [input] : [summary, input, this.selected ? "Ctrl+C TREE · Tab send/browse" : "Enter open/new · Ctrl+C MAIN"].slice(0, available);
+				return [panelRule(theme, width, color, title, "top"), ...content.map(line => panelRow(theme, width, color, line)), panelRule(theme, width, color, this.selected ? "Ctrl+C TREE" : "Ctrl+C MAIN", "bottom")];
 			}
 			render(width: number): string[] {
 				if (width <= 0) return [];
@@ -191,7 +192,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					return [panelRule(theme, columns, color, "AGENT TREE", "top"),
 						panelRow(theme, columns, color, theme.fg("customMessageText", `Helpers of /root · ${threads.filter(active).length} active · ${threads.length} retained · not main chat`), "customMessageBg"),
 						panelRule(theme, columns, color), ...body.map(line => panelRow(theme, columns, color, line)),
-						panelRule(theme, columns, color), panelRow(theme, columns, color, theme.fg("dim", "Esc MAIN · ↑/↓ select · Enter open/new · /agents help")),
+						panelRule(theme, columns, color), panelRow(theme, columns, color, theme.fg("dim", "Ctrl+C MAIN · helpers unaffected · ↑/↓ select · Enter open/new")),
 						...(this.error ? [panelRow(theme, columns, color, theme.fg("warning", cleanText(this.error)))] : []), panelRule(theme, columns, color, "", "bottom")];
 				}
 				try {
@@ -207,7 +208,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					if (this.steering) footer.push(thread.uncertain
 						? panelRow(theme, columns, color, theme.fg("warning", "Sending disabled until processes are inspected and the hold is acknowledged."))
 						: panelRow(theme, columns, color, this.input.render(inner)[0], "userMessageBg"));
-					footer.push(panelRow(theme, columns, color, theme.fg("dim", "Esc TREE → MAIN · Tab send/browse · PgUp/Dn scroll · browse: Ctrl+O, [/] history")));
+					footer.push(panelRow(theme, columns, color, theme.fg("dim", "Ctrl+C TREE · helpers unaffected · Tab send/browse · PgUp/Dn · Ctrl+O, [/]")));
 					if (this.error) footer.push(panelRow(theme, columns, color, theme.fg("warning", cleanText(this.error))));
 					footer.push(panelRule(theme, columns, color, "", "bottom"));
 					const count = Math.max(0, height - 5 - footer.length); this.pageSize = Math.max(1, count);
@@ -219,7 +220,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 						panelRow(theme, columns, color, theme.fg("dim", `${oneLine(thread.role.description)} · ${thread.pending.length} pending · ${thread.role.writer ? `workspace ${oneLine(thread.cwd)}` : "read-only"}`)),
 						panelRow(theme, columns, color, theme.fg("dim", `Messages ${this.historyStart + 1}–${this.historyEnd}/${this.messageCount} · ${oneLine(thread.status)}`)),
 						panelRule(theme, columns, color), ...body.map(line => panelRow(theme, columns, color, line)), ...footer];
-				} catch (error) { return [panelRule(theme, columns, color, "HELPER CHAT", "top"), panelRow(theme, columns, color, theme.fg("warning", cleanText(String(error)))), panelRow(theme, columns, color, "Esc TREE → MAIN"), panelRule(theme, columns, color, "", "bottom")]; }
+				} catch (error) { return [panelRule(theme, columns, color, "HELPER CHAT", "top"), panelRow(theme, columns, color, theme.fg("warning", cleanText(String(error)))), panelRow(theme, columns, color, "Ctrl+C TREE · helpers unaffected"), panelRule(theme, columns, color, "", "bottom")]; }
 			}
 		}
 		return new Viewer();
