@@ -66,6 +66,17 @@ implementation plans are history, not additional authorization.
   follow-up. Restart restores interrupted work paused; main abort suppresses wakes
   until normal input. Resume main to manage its tree; parent forks start fresh
   registries. Stop active descendants before navigation. History is not rollback.
+- **Bounded native recovery.** Main/children use the shared conservative provider
+  policy: terminal auth/configuration/permission/hard-quota evidence wins over
+  wrappers, ambiguous failures stop, and context overflow stays native. Child
+  retries are initial + three, 2s exponential base, 60s per-delay cap, provider
+  retries zero; main settings are unchanged. These are per-failure-episode limits,
+  not task spending or request/recovery deadlines. Native backoff keeps the active
+  slot/writer lease; status uses native retry events. Never replay task packets or
+  completed tools; keep partial history/usage and verbatim labeled diagnostics,
+  true error outcomes, exactly-once control consumption and one final notification.
+  Exhaustion/permanent failure needs explicit manual steering; abort/crash never
+  automatically restarts work. Install changes require `/reload` or restart.
 - **Conservative failure.** Stop is cooperative, not guaranteed process termination.
   Uncertain writers retain ownership until operator inspection and explicit
   acknowledgment. Never auto-acknowledge or remove live/foreign leases. Persistence

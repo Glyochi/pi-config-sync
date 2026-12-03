@@ -8,6 +8,7 @@ import { childPolicyReason } from "./policy.ts";
 import { inheritMessages } from "./store.ts";
 import { safeWritePath, validateWorkspace } from "./workspace.ts";
 import { INPUT, type Driver, type DriverEvents, type Packet, type Thread } from "./types.ts";
+import { installRetryPolicy } from "../shared/retry-policy.ts";
 import type { PermissionAnswer } from "../shared/contracts.ts";
 
 export interface RuntimeOptions {
@@ -21,6 +22,8 @@ export interface RuntimeOptions {
 	webTools(thread: Thread): ToolDefinition[];
 	/** Injection seam for credential-free real-SDK tests. */
 	modelRuntime?: () => Promise<ModelRuntime>;
+	/** Test-only native backoff acceleration; production uses 2s / 60s. */
+	retryDelayMs?: number;
 }
 export function createRuntime(options: RuntimeOptions) {
 	let modelRuntimePromise: Promise<ModelRuntime> | undefined;
@@ -76,7 +79,7 @@ export function createRuntime(options: RuntimeOptions) {
 			if (t.leaf) sm.branch(t.leaf); else sm.resetLeaf();
 			const consumed = new Set(sm.getBranch().flatMap((e: any) => e.type === "custom_message" && e.customType === INPUT && Array.isArray(e.details?.ids) ? e.details.ids : []));
 			events.consumed(t.pending.filter(p => consumed.has(p.id)).map(p => p.id), sm.getLeafId());
-			const settings = SettingsManager.inMemory({ packages: [], extensions: [], cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: false, provider: { maxRetries: 0 } }, steeringMode: "all", followUpMode: "all" }, { projectTrusted: false });
+			const settings = SettingsManager.inMemory({ packages: [], extensions: [], cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: true, maxRetries: 3, baseDelayMs: options.retryDelayMs ?? 2000, maxAgentDelayMs: options.retryDelayMs ?? 60000, provider: { maxRetries: 0 } }, steeringMode: "all", followUpMode: "all" }, { projectTrusted: false });
 			const controls = options.controls(t.path).filter(tool => t.role.tools.includes(tool.name));
 			const web = options.webTools(t).filter(tool => t.role.tools.includes(tool.name));
 			const tools = [...READ_TOOLS, ...WRITES, ...CONTROLS].filter(name => t.role.tools.includes(name));
@@ -92,6 +95,7 @@ export function createRuntime(options: RuntimeOptions) {
 					return { agentsFiles: [...new Map(files.map(f => [f.content, f])).values()] };
 				},
 				extensionFactories: [pi => {
+					installRetryPolicy(pi);
 					pi.on("tool_call", event => {
 						if (signal.aborted || stopping || options.paused(t.path)) return { block: true, reason: "Agent is stopping/pausing; no new calls" };
 						if (!t.role.tools.includes(event.toolName) || !tools.includes(event.toolName)) return { block: true, reason: "Tool is not in the supported role allowlist" };
@@ -111,15 +115,25 @@ export function createRuntime(options: RuntimeOptions) {
 			const loaded = loader.getExtensions(); if (loaded.errors.length) throw new Error(`Child resource loading failed: ${loaded.errors.map(e => e.error).join("; ")}`);
 			signal.throwIfAborted();
 			const { session } = await createAgentSession({ cwd: t.cwd, agentDir: options.agentDir, modelRuntime: runtime, model, thinkingLevel: t.thinking, scopedModels: [...root.scopedModels], settingsManager: settings, resourceLoader: loader, sessionManager: sm, tools, customTools: [...controls, ...web] });
-			let partial: any;
+			let partial: any, terminalFailure = false;
 			t.thinking = session.thinkingLevel;
 			const unsubscribe = session.subscribe(event => {
-				if (event.type === "message_end") {
+				if (event.type === "agent_end" && event.willRetry === false) {
+					const last = [...event.messages].reverse().find(message => message.role === "assistant");
+					if (last?.stopReason === "error") {
+						terminalFailure = true;
+						// Clear synchronously before native post-run queued-message fallback.
+						// Manager packets stay durable until their INPUT IDs are consumed.
+						session.clearQueue();
+					}
+				} else if (event.type === "message_end") {
 					if (event.message.role === "assistant") partial = undefined;
 					const m: any = event.message;
 					if (m.role === "custom" && m.customType === INPUT && Array.isArray(m.details?.ids)) events.consumed(m.details.ids, sm.getLeafId());
 					events.message(m); events.checkpoint(sm.getLeafId());
-				} else if (event.type === "tool_execution_start") events.activity(`Tool: ${event.toolName}`);
+				} else if (event.type === "auto_retry_start") events.activity(`Retry ${event.attempt}/${event.maxAttempts} in ${event.delayMs / 1000}s`);
+				else if (event.type === "auto_retry_end") events.activity(event.success ? "Retry recovered" : `Retry stopped: ${event.finalError ?? "attempts exhausted"}`);
+				else if (event.type === "tool_execution_start") events.activity(`Tool: ${event.toolName}`);
 				else if (event.type === "message_update") { partial = event.message; if (event.assistantMessageEvent.type === "text_delta") events.activity(event.assistantMessageEvent.delta); }
 			});
 			try { await session.bindExtensions({ mode: "print" }); } catch (error) { unsubscribe(); session.dispose(); throw error; }
@@ -132,6 +146,7 @@ export function createRuntime(options: RuntimeOptions) {
 				async run(packets) {
 					try {
 						if (!packets.length) throw new Error("No accepted input to run; send explicit steering");
+						terminalFailure = false;
 						// Pi 1.0 custom-message continuations alone do not initialize prompt sections.
 						// Persist the accepted input, then use the public prompt path so role and
 						// repository instructions are present on the very first request too.
@@ -142,7 +157,7 @@ export function createRuntime(options: RuntimeOptions) {
 					} finally { session.clearQueue(); events.checkpoint(sm.getLeafId()); }
 				},
 				async enqueue(packet) {
-					if (!session.isStreaming || stopping) return false;
+					if (!session.isStreaming || stopping || terminalFailure) return false;
 					await session.sendCustomMessage(envelope([packet]), { triggerTurn: true, deliverAs: packet.kind === "result" ? "followUp" : "steer" });
 					return true;
 				},

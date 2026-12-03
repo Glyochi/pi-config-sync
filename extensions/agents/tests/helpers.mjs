@@ -23,6 +23,7 @@ export async function importTS(relative) {
   const { createJiti } = hostRequire('jiti');
   const jiti = createJiti(import.meta.url, { moduleCache: true, alias: {
     '@earendil-works/pi-coding-agent': entry,
+    '@earendil-works/pi-ai': packageEntry('@earendil-works/pi-ai'),
     '@earendil-works/pi-tui': packageEntry('@earendil-works/pi-tui'),
     typebox: packageEntry('typebox'),
   }});

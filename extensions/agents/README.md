@@ -55,6 +55,40 @@ Launch independent jobs before collecting results. Main remains available and re
 
 There is no blocking `agent_wait`, workflow scripting, polling loop, schedule, watchdog, or housekeeping model. Main's interrupt binding (Alt+X in this config) stops its own generation, not independent children; explicit helper stop uses `agent_stop` or `/agents stop`. After a main-generation abort, automatic wakes are suppressed until the next normal input. Result delivery is durable/incorporation-tracked; incorporation is not a guarantee of successful model action.
 
+## Temporary provider failures
+
+Main and managed children share the [conservative retry policy](../transient-retries.md).
+Children enable Pi's **native** retries: initial request + at most **3 retries** per
+failure episode, exponential backoff starting at **2s**, capped at **60s per delay**,
+and **zero provider-level retries**. Main keeps its existing native settings; this
+extension does not override them. Reload (`/reload`) or restart Pi after installing
+these files; do not reload an active tree just to activate the policy.
+
+Recognized temporary HTTP/load/network/timeout failures can recover without
+replaying the task packet or completed tools. Authentication, configuration,
+permission and hard-quota/billing evidence wins over transient-looking wrappers;
+ambiguous errors stop. Original diagnostics and partial failed responses remain
+in native history; normalized diagnostics are labeled as verbatim assistant text.
+Context overflow remains on Pi's native compaction path (child compaction stays
+disabled). Native retry attempt/delay and recovery/exhaustion appear in activity.
+
+Backoff still occupies the active-child slot and any writer lease. Explicit stop
+cancels native backoff/requests, not arbitrary external processes; uncertain shell
+stops still require inspection and explicit acknowledgment. Exhaustion or a
+permanent failure leaves the child **failed** with one final notification; inspect
+`agent_output`, resolve the cause, then send explicit `agent_steer`/`/agents send`
+follow-up. There is no automatic task restart, task-packet replay, or restart after
+abort/crash. Accepted steering/results are consumed once through the existing
+mailbox. At terminal failure, native steering/follow-up queues are cleared before
+Pi can continue from them; their unconsumed packet IDs remain durable in the
+manager for explicit manual resume (including message-less resume). Late controls
+accepted during terminal settlement likewise remain pending, not auto-run.
+
+These are **per-episode limits**, not a whole-task spending cap or overall recovery
+request deadline. Later independent failures get their own native budget; parallel
+helpers multiply cost. Native retries may repeat an incomplete model generation,
+not a completed tool's side effects.
+
 ## Commands, autocomplete and manual launch
 
 ```text
@@ -156,7 +190,7 @@ Resume the **main** session to retain management. `pi --continue` may select a r
 
 One Pi process owns a tree; local lease files under `<agent-dir>/state/agents/leases/` refuse a second live owner. Root leases with provably dead local PIDs can be reclaimed; interrupted writer-worktree leases require explicit inspection/acknowledgment. Foreign/invalid/uncertain owners fail closed. This is not cross-machine ownership, live takeover, or a service. If ownership/configuration cannot be established, main mutation tools and host-dispatched user shell also fail closed; disabling the tree does not silently disable its safety gate. Resolve the owner/configuration issue, then `/agents reload` to retry. Do not remove a live owner's lease. Foreign/uncertain lease inspection/removal, if required, is an explicit operator action outside the blocked model path.
 
-Stop is cooperative. If shell execution was open when cancelled, keep an uncertain writer hold until the user inspects processes and explicitly acknowledges it. No hard kill/deadline or automatic retry is promised. Never acknowledge just to clear an error. Artifacts stay until explicit removal; `forget` only unregisters inactive threads and does not delete data. If storage persistence fails, execution is suspended rather than continuing without a registry.
+Stop is cooperative. If shell execution was open when cancelled, keep an uncertain writer hold until the user inspects processes and explicitly acknowledges it. No hard kill or total recovery deadline is promised; only eligible provider failures receive the bounded native retries described above. Never acknowledge just to clear an error. Artifacts stay until explicit removal; `forget` only unregisters inactive threads and does not delete data. If storage persistence fails, execution is suspended rather than continuing without a registry.
 
 ## Tests
 
