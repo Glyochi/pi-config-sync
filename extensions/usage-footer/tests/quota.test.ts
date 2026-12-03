@@ -85,7 +85,7 @@ test("footer displays remaining percent and reported reset countdowns, not token
 		},
 	}));
 
-	assert.equal(formatQuotaStatus(windows, NOW), "Codex 5h 74.5% left (reset 2h) · 7d 40% left (reset 1d 2h)");
+	assert.equal(formatQuotaStatus(windows, NOW), "| Codex · 5h 74.5% left (reset 2h) · 7d 40% left (reset 1d 2h)");
 	assert.equal(formatQuotaStatus({}, NOW), undefined);
 	assert.equal(formatResetCountdown(undefined, NOW), undefined);
 	assert.equal(formatResetCountdown(NOW - 1, NOW), undefined);
@@ -97,5 +97,5 @@ test("expired windows disappear; missing reset data has no invented countdown", 
 		{ key: "secondary", usedPercent: 10 },
 	]);
 
-	assert.equal(formatQuotaStatus(windows, NOW), "Codex secondary 90% left");
+	assert.equal(formatQuotaStatus(windows, NOW), "| Codex · secondary 90% left");
 });

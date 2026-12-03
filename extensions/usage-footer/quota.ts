@@ -149,5 +149,5 @@ export function formatQuotaStatus(windows: QuotaWindows, nowMs: number): string 
 		const reset = formatResetCountdown(window.resetAtMs, nowMs);
 		return `${label} ${remainingPercent}% left${reset ? ` (reset ${reset})` : ""}`;
 	});
-	return `Codex ${details.join(" · ")}`;
+	return `| Codex · ${details.join(" · ")}`;
 }
