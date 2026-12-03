@@ -5,11 +5,14 @@ description: Coordinate adaptive, independent multi-agent planning and review fo
 
 # Feature planning and consensus review
 
-The main agent is the coordinator. It selects the panel, launches the planner and
-reviewers, keeps the issue record, relays findings, and decides whether there is
-consensus. Do not ask the planner to spawn or coordinate reviewers. This is an
-instruction-driven workflow, not an automatic scheduler or a promise that agents
-can never disagree.
+The main agent is the coordinator, not the default implementer. It directly
+selects and coordinates the planner, worker, and reviewers, keeps the issue record,
+relays findings, and decides whether there is consensus. Delegate authorized
+implementation and substantive review fixes to the configured `worker` role by
+default, using its model/thinking defaults unless the user requests an override.
+Do not ask the planner or worker to select or coordinate reviewers. This is an
+instruction-driven workflow, not an automatic scheduler, a guarantee of lower
+cost, or a promise that agents can never disagree.
 
 ## Scale the panel to the task
 
@@ -58,7 +61,9 @@ permissions, writer/worktree, concurrency, and recovery rules.
    and material uncertainties. Use this outcome as the single reference for the
    plan and reviews. Ask only when an unresolved choice could materially change
    the solution; otherwise document the assumption. Preserve explicit scope and
-   approval requests.
+   approval requests. For implementation requests, check worker availability and
+   the main-repository/worktree prerequisites early; surface blocked delegation
+   before detailed implementation work.
 2. **Plan.** Have a planner produce a small, versioned proposal explaining how
    the approach and tests support the outcome in step 1, with the smallest
    coherent scope, affected components, test strategy, assumptions, and important
@@ -86,7 +91,17 @@ permissions, writer/worktree, concurrency, and recovery rules.
    send an unchanged artifact for the same review without new evidence; if planner
    and reviewer remain in conflict, main evaluates the evidence or asks the user
    to decide.
-7. **Final sweep.** For plan-only work, have every applicable reviewer check the
+7. **Implement and hand off.** For an authorized implementation request, after
+   the plan review gate, main launches the configured worker in an explicitly
+   prepared worktree under the prerequisites below. Give it a self-contained brief
+   with the approved plan version, requirements, acceptance criteria, scope,
+   relevant files, and validation expectations. The worker implements and tests,
+   then returns a versioned diff, changed files, actual check results, and remaining
+   risks. Main inspects and integrates the handoff through normal tools when no
+   helper owns the writer slot, then verifies the combined result. Do not duplicate
+   implementation in main or rewrite substantive fixes during integration; send
+   those back to the worker. Plan-only requests skip implementation.
+8. **Final sweep.** For plan-only work, have every applicable reviewer check the
    final plan. For an implementation request, run relevant checks and have
    applicable reviewers assess the final code diff plus test results or other
    evidence against the outcome and acceptance criteria in step 1; a plan passing
@@ -96,7 +111,8 @@ permissions, writer/worktree, concurrency, and recovery rules.
    directly testable, state the available evidence and remaining uncertainty;
    material gaps can be findings. Have every applicable reviewer check the same
    final artifact version. If any reviewer finds a blocker, return that finding
-   to the planner through main and review the next version.
+   to the planner through main, route approved substantive implementation fixes
+   to the worker, and review the next version.
 
 ## Required reviewer report
 
@@ -136,7 +152,23 @@ manufacture consensus, vote by reviewer count, or loop indefinitely without
 progress. Summarize the final artifact version, reviewers/criteria, resolved
 blockers, accepted nonblocking tradeoffs, and any user decision needed.
 
-For implementation, apply the normal repository safety rules. If a helper writer
-is used, its worktree must meet the existing helper contract; otherwise main may
-implement when authorized and when no helper owns the writer slot. Main remains
-responsible for integration and final verification.
+## Writer prerequisites and explicit exceptions
+
+Apply the normal repository safety rules and existing helper contract, including
+one writer across main and helpers. A new worker launch requires a separate,
+registered worktree in the main session's repository on a local branch, with clean
+main and worker checkouts whose HEADs match the explicit full base commit SHA.
+A worktree in another repository does not qualify. Retained-worker continuation
+uses the existing resume rules; do not discard its edits to recreate a clean base.
+
+If the worker or its prerequisites are unavailable, report the blocker and ask
+for prepared resources, deliberate task-authorized preparation, or an explicit
+main-agent implementation exception. Never silently fall back to main. Do not
+automatically commit, stash, or create a worktree merely to make a launch pass.
+Deliberate preparation is a separate action through normal tools and policy;
+permission for one task is not standing permission for future setup.
+
+Main may implement only when the user explicitly authorizes an exception for that
+task and no helper owns the writer slot. Main remains responsible for integration
+and final verification; substantive changes otherwise stay with the worker. This
+skill does not authorize model/settings changes or automatic integration/cleanup.
