@@ -59,6 +59,13 @@ covers commands, limits, policy, workspaces and recovery.
 
 ## Skills and teaching
 
+`feature-consensus` is the adaptive planning/review workflow for nontrivial
+feature work. The global `AGENTS.md` routes applicable requests to it; main
+coordinates criterion-specific Fresh reviewers and relays findings to the planner.
+Small changes use a proportionate review, while unresolved blocking disagreements
+are surfaced rather than reported as consensus. This is instruction-driven and
+uses the existing helper extension; it adds no workflow automation or scheduler.
+
 `grill-me` and `vis-map` remain advertised. `map`, `learn-teach`, and
 `learn-visualize` are explicit-only. There are no active prompt templates from the
 removed upstream subagent package. The generic local helpers are separate from
