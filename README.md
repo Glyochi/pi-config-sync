@@ -55,7 +55,13 @@ The helper implementation is local; neither upstream subagent package is loaded.
 
 `extensions/agents/` provides asynchronous research/review/planning readers and
 prepared-worktree implementation helpers, with one writer across the tree.
-Start maintenance with its [behavior contract](extensions/agents/BEHAVIOR.md).
+Main may end a response as `PENDING` when only healthy helper results remain;
+normal result delivery resumes it without a user `continue` (restarted/paused
+helpers and aborted main turns still need explicit input). Known files are read
+directly; bounded search may suffice for simple unknowns, with Scout optional for
+broad/unmapped exploration when its benefit and available capacity warrant it.
+Prompt guidance is instruction-driven, not a guarantee of model compliance, lower
+latency, or automatic routing. Start maintenance with its [behavior contract](extensions/agents/BEHAVIOR.md).
 
 Use `/agents tree`, `/agents help [command]` or `/agents spawn [role]`.
 The task form toggles Fresh/Fork with Tab without losing the draft. Role settings
@@ -65,11 +71,14 @@ covers commands, limits, policy, workspaces and recovery.
 ## Skills and teaching
 
 `feature-consensus` is the adaptive planning/review workflow for nontrivial
-feature work. The global `AGENTS.md` routes applicable requests to it; main
-coordinates criterion-specific Fresh reviewers and relays findings to the planner.
-Small changes use a proportionate review, while unresolved blocking disagreements
-are surfaced rather than reported as consensus. This is instruction-driven and
-uses the existing helper extension; it adds no workflow automation or scheduler.
+feature work. The global `AGENTS.md` routes applicable requests to it; main keeps
+a separate planner and issue ledger, coordinates criterion-specific Fresh
+reviewers, and checks the same final artifact before reporting consensus. A plan
+PASS does not pass implementation; relevant Fresh reviewers assess the final code
+and validation evidence. Small changes use proportionate review, while unresolved
+blocking disagreements are surfaced rather than reported as consensus. This is
+instruction-driven and uses the existing helper extension; it adds no workflow
+automation or scheduler.
 
 `grill-me` and `vis-map` remain advertised. `map`, `learn-teach`, and
 `learn-visualize` are explicit-only. There are no active prompt templates from the

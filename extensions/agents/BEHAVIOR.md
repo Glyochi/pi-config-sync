@@ -1,13 +1,21 @@
 # Helper-agent behavior contract
 
 Preserve these invariants. The [README](README.md) covers operation and recovery;
-implementation plans are history, not additional authorization.
+implementation plans are history, not additional authorization. Prompt guidance is
+instruction-driven: it does not guarantee model compliance, latency reduction, or
+automatic Scout routing.
 
 ## Execution
 
-- **Ordinary main, asynchronous helpers.** Delegate research, review, planning or
-  implementation without blocking main. Readers run concurrently; results arrive
-  incrementally when parents are available. No polling loop or blocking wait.
+- **Ordinary main, asynchronous helpers.** Launch useful authorized independent
+  work without blocking main, then continue other useful work. Do not poll helper
+  status/output or add busywork merely to wait. If no useful authorized work
+  remains and only healthy pending helpers/results are a dependency, main briefly
+  ends its response as `PENDING`, not complete; normal result delivery resumes
+  main without a user "continue". Main has no `agent_pause`. Diagnostic inspection
+  remains possible. Main abort suppresses result wakes until normal input;
+  restarted or manually paused helpers need explicit input. Readers run
+  concurrently; results arrive incrementally when parents are available.
 - **Bounded tree.** Main → child → grandchild: three levels, including fresh
   launches. Defaults: four active children, 32 retained conversations. Children
   control only descendants and spawn only immediate children.
@@ -24,9 +32,13 @@ implementation plans are history, not additional authorization.
   not write or delegate, and has only `read`, `grep`, `find`, `ls`, and
   `agent_update`. Findings are concise, cite repository-relative paths with line
   numbers/ranges, and distinguish evidence from uncertainty. Scout does not own
-  synthesis or a review verdict. Researchers and reviewers may delegate
-  large-volume local exploration to Scout when useful and within existing
-  depth/capacity; researchers synthesize independently, while reviewers
+  synthesis or a review verdict. Read known files directly; bounded direct search
+  may suffice for a simple unknown location. Main and eligible delegating children
+  may optionally delegate broad/unmapped local exploration to Scout when context
+  or parallelism benefit justifies overhead and existing depth/capacity allow. Do
+  not require a preliminary search before clear broad delegation, set a Scout
+  quota/spawn goal, or duplicate a full investigation. Independently verify
+  decision-critical evidence; researchers synthesize independently and reviewers
   independently evaluate evidence and own their verdict.
 - **One writer per managed tree, including main.** Helper writers queue FIFO;
   additional input preserves queue position. Main cannot mutate while a helper

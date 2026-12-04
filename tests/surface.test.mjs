@@ -7,6 +7,40 @@ import { fileURLToPath } from 'node:url';
 import { sdk } from '../extensions/learn/tests/helpers.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
+test('static prompt and skill wording contracts (not evidence that models follow instructions)', () => {
+  const guidance = readFileSync(join(root, 'extensions/agents/index.ts'), 'utf8');
+  const skill = readFileSync(join(root, 'skills/feature-consensus/SKILL.md'), 'utf8');
+  const docs = [
+    readFileSync(join(root, 'extensions/agents/BEHAVIOR.md'), 'utf8'),
+    readFileSync(join(root, 'extensions/agents/README.md'), 'utf8'),
+    readFileSync(join(root, 'README.md'), 'utf8'),
+  ];
+  assert.match(guidance, /only remaining dependency is healthy pending helper work\/results/i);
+  assert.match(guidance, /briefly end it as PENDING, not task-complete/i);
+  assert.match(guidance, /automatic result delivery can resume this main task without the user saying continue/i);
+  assert.match(guidance, /Main has no agent_pause/i);
+  assert.match(guidance, /Restart\/navigation leaves helpers paused until explicit input/i);
+  assert.match(guidance, /read known files directly/i);
+  assert.match(guidance, /Optionally delegate broad\/unmapped local exploration to Scout/i);
+  assert.match(guidance, /Do not force a search stage before clear broad delegation/i);
+  assert.match(skill, /separate planner/i);
+  assert.match(skill, /fresh independent\s+reviewers/i);
+  assert.match(skill, /issue ledger/i);
+  assert.match(skill, /sends the planner\s+findings only when they require planning\/design\/requirements\/tradeoff decisions\s+or present a dispute\/unresolved objection/i);
+  assert.match(skill, /Send unambiguous code\/test repairs within the approved plan\s+directly to the \*\*existing\*\* worker, without a planner turn/i);
+  assert.doesNotMatch(skill, /sends the planner a concise, actionable report/i);
+  assert.doesNotMatch(skill, /Send the planner concise issue reports/i);
+  assert.match(skill, /Do not seek an\s+empty planner acknowledgement/i);
+  assert.match(skill, /a plan PASS\s+never passes the implementation/i);
+  assert.match(skill, /artifact, requirements, criterion\/rubric,\s+and material evidence are unchanged/i);
+  assert.match(skill, /same final artifact version/i);
+  for (const doc of docs) {
+    assert.match(doc, /PENDING/i);
+    assert.match(doc, /Scout/i);
+    assert.match(doc, /model compliance/i);
+  }
+});
+
 test('fresh and reloaded resource surfaces retain the normal main agent and constrained helpers', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'pi-surface-')); t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const settings = JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'));

@@ -62,6 +62,55 @@ test('real loaded extension: incremental results wake main before unrelated chil
   const ids=f.sm.getBranch().filter(e=>e.type==='custom_message'&&e.customType===RESULT).flatMap(e=>e.details.ids);
   assert.equal(new Set(ids).size,ids.length,'no duplicate result delivery');
 });
+test('scripted SDK fixture: helper result resumes main PENDING without new input or polling (not model compliance)',async t=>{
+  let releaseChild,childStarted=false,spawnIssued=false,pendingResponses=0,automaticResumes=0;
+  const childGate=new Promise(resolve=>releaseChild=resolve);
+  const f=await setup(t,async()=>{childStarted=true;await childGate;return done('Independent helper evidence is ready.');},false,async context=>{
+    const body=JSON.stringify(context.messages);
+    if(!spawnIssued&&body.includes('DELEGATE_PENDING_FIXTURE')){
+      spawnIssued=true;
+      return {...done(''),content:[{type:'toolCall',id:'pending-spawn',name:'agent_spawn',arguments:{path:'pending-review',role:'reviewer',task:'Independent fixture review',context:'fresh'}}],stopReason:'toolUse'};
+    }
+    if(body.includes('Helper results arrived. Collect results')){automaticResumes++;return done('Helper evidence incorporated; main resumed automatically.');}
+    if(context.messages.some(message=>message.role==='toolResult'&&message.toolName==='agent_spawn')){
+      pendingResponses++;return done('PENDING — helper outstanding; task not complete.');
+    }
+    return done('Main fixture initialized.');
+  });
+  await f.session.prompt('DELEGATE_PENDING_FIXTURE');
+  await until(()=>childStarted&&pendingResponses===1);
+  assert.equal(spawnIssued,true);
+  assert.equal(f.records()[0]?.state,'running');
+  const childRequest=f.requests.find(request=>JSON.stringify(request.messages.filter(message=>message.role==='system')).includes('You are /root/pending-review'));
+  assert.ok(childRequest,'captured the eligible child system prompt from the SDK');
+  const childSystem=JSON.stringify(childRequest.messages.filter(message=>message.role==='system'));
+  assert.match(childSystem,/Optionally delegate broad\/unmapped local exploration to Scout when context or parallelism benefit justifies the overhead and existing depth\/capacity allow/i);
+  assert.match(childSystem,/Do not repeatedly inspect helper status\/output or invent busywork just to wait/i);
+  assert.match(childSystem,/agent_pause\(waitForChildren:true\) alone to release your active slot and resume on results, rather than poll/i);
+  const usersBeforeResult=f.sm.getBranch().filter(entry=>entry.type==='message'&&entry.message?.role==='user').length;
+  assert.match(f.sm.getBranch().filter(entry=>entry.type==='message'&&entry.message?.role==='assistant').map(entry=>JSON.stringify(entry.message.content)).join('\n'),/PENDING — helper outstanding; task not complete/);
+  const issuedTools=f.sm.getBranch().filter(entry=>entry.type==='message'&&entry.message?.role==='assistant').flatMap(entry=>(entry.message.content??[]).filter(content=>content.type==='toolCall').map(content=>content.name));
+  assert.ok(issuedTools.includes('agent_spawn'));
+  assert.ok(!issuedTools.includes('agent_pause'),'main has no child pause tool');
+  assert.ok(!issuedTools.includes('agent_status')&&!issuedTools.includes('agent_output'),'fixture did not poll helper status/output');
+  const rootRequests=f.requests.filter(request=>JSON.stringify(request.messages.filter(message=>message.role==='system')).includes('You are main (/root'));
+  assert.ok(rootRequests.length>=3);
+  assert.ok(rootRequests.every(request=>JSON.stringify(request.messages.filter(message=>message.role==='system')).includes('Retained helper agents')),'shipped GUIDANCE reaches actual main SDK prompts');
+
+  releaseChild();
+  await until(()=>automaticResumes===1);
+  await f.session.waitForIdle();
+  await until(()=>f.records()[0]?.state==='completed');
+  const usersAfterResult=f.sm.getBranch().filter(entry=>entry.type==='message'&&entry.message?.role==='user').length;
+  assert.equal(usersAfterResult,usersBeforeResult,'helper result required no second user prompt');
+  assert.equal(automaticResumes,1);
+  const resumedRootRequests=f.requests.filter(request=>JSON.stringify(request.messages.filter(message=>message.role==='system')).includes('You are main (/root'));
+  const continuation=resumedRootRequests.find(request=>JSON.stringify(request.messages).includes('Helper results arrived. Collect results'));
+  assert.ok(continuation,'result delivery triggered another real main SDK request');
+  assert.match(JSON.stringify(continuation.messages.filter(message=>message.role==='system')),/only remaining dependency is healthy pending helper work\/results/i);
+  assert.match(JSON.stringify(continuation.messages),/Independent helper evidence is ready/);
+});
+
 test('child web bridge preserves root hooks but never forwards nested approval UI',async t=>{
   const f=await setup(t,(_path,context)=>context.messages.some(m=>m.role==='toolResult'&&m.toolName==='fetch_content')?done('Blocked action handed to main'):{...done(''),content:[{type:'toolCall',id:'fetch',name:'fetch_content',arguments:{url:'https://fixture.invalid'}}],stopReason:'toolUse'},true);
   await f.call('agent_spawn',{path:'research',role:'researcher',task:'Use the available fetch adapter',context:'fresh'});

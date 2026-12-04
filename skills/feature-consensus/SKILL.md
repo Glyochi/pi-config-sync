@@ -6,13 +6,14 @@ description: Coordinate adaptive, independent multi-agent planning and review fo
 # Feature planning and consensus review
 
 The main agent is the coordinator, not the default implementer. It directly
-selects and coordinates the planner, worker, and reviewers, keeps the issue record,
-relays findings, and decides whether there is consensus. Delegate authorized
-implementation and substantive review fixes to the configured `worker` role by
-default, using its model/thinking defaults unless the user requests an override.
-Do not ask the planner or worker to select or coordinate reviewers. This is an
-instruction-driven workflow, not an automatic scheduler, a guarantee of lower
-cost, or a promise that agents can never disagree.
+selects and coordinates a separate planner, worker, and fresh independent
+reviewers; keeps the issue ledger; brokers concise findings; and decides whether
+there is consensus. Delegate authorized implementation and substantive review
+fixes to the configured `worker` role by default, using its model/thinking
+defaults unless the user requests an override. Do not ask the planner or worker
+to select or coordinate reviewers. This is instruction-driven guidance, not an
+automatic scheduler, guaranteed model compliance, automatic routing, or a promise
+of lower latency/cost or no disagreement.
 
 ## Scale the panel to the task
 
@@ -43,9 +44,11 @@ cost, or a promise that agents can never disagree.
   planner defense, other reviewers' reports, or prior-round discussion. The
   artifact is a plan during planning and a code diff plus relevant tests during
   implementation review.
-- Main is the only broker: it receives the reviewer report and sends the planner
-  a concise, actionable report. Do not pass transcripts or claim access to hidden
-  reasoning; use the reviewer's explicit findings only.
+- Main is the only broker: it receives reviewer reports and sends the planner
+  findings only when they require planning/design/requirements/tradeoff decisions
+  or present a dispute/unresolved objection. Unambiguous in-plan code/test repairs
+  go directly to the existing worker. Do not pass transcripts or claim access to
+  hidden reasoning; use the reviewer's explicit findings only.
 - Label each artifact with a version or other unambiguous identifier. Every
   report must identify the artifact version it assessed.
 
@@ -82,15 +85,20 @@ permissions, writer/worktree, concurrency, and recovery rules.
    `open`, `addressed-awaiting-review`, `verified-closed`,
    `nonblocking-deferred`, or `user-decision`. Do not turn stylistic preferences
    into blockers unless tied to a requirement or material risk.
-5. **Planner response.** Send the planner the issue reports and current artifact,
-   not reviewer sessions. For each finding, the planner should state whether it
-   addressed it, disputes it with evidence, or proposes a documented tradeoff,
-   and provide the new artifact version when changed.
+5. **Broker decisions and repairs.** Send the planner concise findings and the
+   current artifact only for planning/design/requirements/tradeoff decisions or
+   disputes/unresolved objections, not reviewer sessions. For each item routed to
+   it, the planner should state whether it addressed the finding, disputes it with
+   evidence, or proposes a documented tradeoff, and provide a new artifact version
+   when changed. Send unambiguous code/test repairs within the approved plan
+   directly to the **existing** worker, without a planner turn. Do not seek an
+   empty planner acknowledgement after a clean review with no change or decision
+   needed.
 6. **Iterate.** Send changed artifacts to reviewers whose criteria may be
    affected. Main keeps the issue ledger across Fresh reviews. Do not repeatedly
    send an unchanged artifact for the same review without new evidence; if planner
    and reviewer remain in conflict, main evaluates the evidence or asks the user
-   to decide.
+   to decide. Resolve every blocker before reporting consensus.
 7. **Implement and hand off.** For an authorized implementation request, after
    the plan review gate, main launches the configured worker in an explicitly
    prepared worktree under the prerequisites below. Give it a self-contained brief
@@ -104,15 +112,18 @@ permissions, writer/worktree, concurrency, and recovery rules.
 8. **Final sweep.** For plan-only work, have every applicable reviewer check the
    final plan. For an implementation request, run relevant checks and have
    applicable reviewers assess the final code diff plus test results or other
-   evidence against the outcome and acceptance criteria in step 1; a plan passing
-   review does not pass the implementation. The requirements reviewer must assess
+   evidence against the outcome and acceptance criteria in step 1; a plan PASS
+   never passes the implementation. The requirements reviewer must assess
    whether delivered behavior meets the intended outcome—a passing test suite is
-   not enough if it does not exercise those criteria. If the outcome is not
-   directly testable, state the available evidence and remaining uncertainty;
-   material gaps can be findings. Have every applicable reviewer check the same
-   final artifact version. If any reviewer finds a blocker, return that finding
-   to the planner through main, route approved substantive implementation fixes
-   to the worker, and review the next version.
+   not enough if it does not exercise those criteria. An earlier criterion PASS
+   can satisfy this sweep only when the artifact, requirements, criterion/rubric,
+   and material evidence are unchanged and there is no unresolved blocker. All
+   reviewers relied on for consensus must cover the same final artifact version.
+   If the outcome is not directly testable, state the available evidence and
+   remaining uncertainty; material gaps can be findings. If any reviewer finds a
+   blocker, record it, route a plan-level dispute/change to the planner or an
+   unambiguous in-plan code/test repair to the existing worker, and review the
+   next version.
 
 ## Required reviewer report
 
@@ -135,8 +146,9 @@ version; it does not imply that every optional recommendation was adopted.
 
 A plan-only review gives consensus on the plan, not on a later implementation.
 For implementation, the final artifact is the code diff plus relevant validation
-results or other evidence. Report consensus only when all of these hold for that
-same final artifact:
+results or other evidence. A prior PASS carries forward only under the unchanged
+artifact/requirements/criterion/evidence conditions in the final sweep. Report
+consensus only when all of these hold for that same final artifact:
 
 1. Every applicable reviewer has returned `PASS` with no unresolved blocking
    finding.
