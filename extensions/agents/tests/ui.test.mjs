@@ -72,7 +72,7 @@ test('viewer separates retained threads, requests and new roles, preserving real
   assert.match(rows.find(r=>r.path==='/root/a').label,/\[FRESH\]/);assert.match(rows.find(r=>r.path==='/root/b').label,/\[FORK\]/);
   const legacy={...f.tree.get('/root','a'),path:'/root/legacy',id:'legacy'};delete legacy.contextMode;
   const legacyRow=viewerRows([...f.tree.list(),legacy],roles).find(r=>r.path==='/root/legacy');assert.match(legacyRow.label,/MODE UNKNOWN · legacy/);assert.doesNotMatch(legacyRow.label,/\[(FRESH|FORK)\]/);
-  assert.equal(rows.filter(r=>r.role).length,4);assert.ok(rows.find(r=>r.request).group.includes('NOT AGENTS'));assert.ok(rows.filter(r=>r.role).every(r=>r.group.includes('START NEW')));
+  assert.equal(rows.filter(r=>r.role).length,5);assert.ok(rows.find(r=>r.role==='scout'));assert.ok(rows.find(r=>r.request).group.includes('NOT AGENTS'));assert.ok(rows.filter(r=>r.role).every(r=>r.group.includes('START NEW')));
   await f.tree.suspend();
 });
 test('tree category headings and selected rows use distinct resolved colors in both shipped themes',async t=>{

@@ -9,7 +9,9 @@ const {prepareLaunch,chooseTarget}=await importTS('../command-ui.ts');
 
 test('described command help works in either order, including without an initialized tree',async t=>{
   assert.equal(helpTarget('send help'),'send');assert.equal(helpTarget('send --help'),'send');assert.equal(helpTarget('help send'),'send');assert.equal(helpTarget('send /root/a please help'),undefined);
-  assert.match(helpText('send',roles),/running|live/i);assert.match(helpText('spawn',roles),/worktree/);assert.match(helpText(undefined,roles),/researcher/);
+  assert.match(helpText('send',roles),/running|live/i);assert.match(helpText('spawn',roles),/worktree/);
+  const roleHelp=helpText(undefined,roles);assert.match(roleHelp,/researcher/);assert.match(roleHelp,/scout/);
+  assert.ok(argumentSuggestions('spawn sc',[],roles)?.some(s=>s.value==='spawn scout '));
   const f=await load('../agents/index.ts');t.after(()=>f.close());await f.command('agents','send help');assert.match(f.notices.at(-1)[0],/Send direction/);
   await f.command('agents','help spawn');assert.match(f.notices.at(-1)[0],/Fresh is the default/);
   const completions=await f.extension.commands.get('agents').getArgumentCompletions('se');assert.ok(completions.every(c=>c.description));

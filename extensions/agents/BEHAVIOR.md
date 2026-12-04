@@ -20,6 +20,14 @@ implementation plans are history, not additional authorization.
 - **Stable contracts.** Retained helpers keep their role/model/tool contract.
   Omitted model/thinking defaults inherit the parent. Explicit models must be
   available and inside main's scope; never silently substitute.
+- **Scout evidence contract.** Scout explores local repository text only, does
+  not write or delegate, and has only `read`, `grep`, `find`, `ls`, and
+  `agent_update`. Findings are concise, cite repository-relative paths with line
+  numbers/ranges, and distinguish evidence from uncertainty. Scout does not own
+  synthesis or a review verdict. Researchers and reviewers may delegate
+  large-volume local exploration to Scout when useful and within existing
+  depth/capacity; researchers synthesize independently, while reviewers
+  independently evaluate evidence and own their verdict.
 - **One writer per managed tree, including main.** Helper writers queue FIFO;
   additional input preserves queue position. Main cannot mutate while a helper
   owns writing; writable helpers spawn only readers. New workers require a

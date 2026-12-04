@@ -18,7 +18,7 @@ operation, configuration and recovery.
 
 ## Roles and models
 
-Built-ins: `researcher`, `reviewer`, `planner` (read-only) and `worker` (writer). Edit [`settings.json`](settings.json), then `/agents reload` for new launches. Retained conversations keep their original role/model/tool contract.
+Built-ins: `researcher`, `reviewer`, `scout`, and `planner` are read-only; `worker` can write. Scout is a local-repository evidence gatherer with default model `openai-codex/gpt-6-luna` and thinking `low`. Its exact tools are `read`, `grep`, `find`, `ls`, and `agent_update`; it does not edit, execute commands, use web adapters, or delegate. Scout returns concise findings with repository-relative paths and line numbers/ranges, distinguishing evidence from uncertainty. When useful and within existing depth/capacity, researchers and reviewers may delegate large-volume local repository exploration to Scout; researchers still synthesize independently, and reviewers independently evaluate evidence and own their verdict. Edit [`settings.json`](settings.json), then `/agents reload` for new launches. Retained conversations keep their original role/model/tool contract.
 
 ```json
 {
