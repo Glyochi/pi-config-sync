@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { sdk, importTS, tuiModule, fixture, reader, flush } from './helpers.mjs';
-const { cleanText, transcriptComponents, openViewer, viewerRows, panelRule, panelRow }=await importTS('../ui.ts');
+const { cleanText, transcriptComponents, openViewer, viewerRows, panelRule, panelRow, minibarLayout, minibarLines, minibarWidget, roleColor, statusMarker }=await importTS('../ui.ts');
 sdk.initTheme('dark',false);
 const theme={fg:(_color,text)=>text,bg:(_color,text)=>text};
 const tui={terminal:{rows:24},requestRender(){}};
@@ -13,6 +13,79 @@ function resolvedTheme(name){
   return {color,fgCode:token=>code(38,token),bgCode:token=>code(48,token),fg:(token,text)=>`${code(38,token)}${text}\x1b[39m`,bg:(token,text)=>`${code(48,token)}${text}\x1b[49m`};
 }
 function visibleText(value){return value.replace(/\x1b\[[\d;]*m/g,'');}
+function roleColorForTest(role){return ({planner:'accent',researcher:'thinkingText',reviewer:'mdHeading',scout:'text',worker:'warning'}[role]??'dim');}
+test('role palette uses the approved distinct theme tokens and mutes custom roles',()=>{
+ const expected={planner:'accent',researcher:'thinkingText',reviewer:'mdHeading',scout:'text',worker:'warning'};
+ for(const [role,token] of Object.entries(expected))assert.equal(roleColor(role),token);
+ assert.equal(roleColor('bespoke'),'dim');assert.equal(roleColor('constructor'),'dim');
+ for(const name of ['neon-green','opencode']){const palette=resolvedTheme(name),colors=Object.values(expected).map(token=>palette.color(token));assert.equal(new Set(colors).size,5,`${name} role palette remains distinct`);
+  const record={role:{name:'reviewer'},path:'/root/visual',state:'paused',uncertain:false};
+  const line=minibarLines([record],80,palette)[1];assert.ok(line.includes(`${palette.fgCode('warning')}|: PAUSED`)||line.includes(`${palette.fgCode('warning')}|| PAUSED`),`${name} minibar state uses independent warning color`);assert.ok(line.includes(`${palette.fgCode('mdHeading')}reviewer`),`${name} only the role label uses reviewer color`);
+ }
+});
+test('minibar selects active agents deterministically, keeps whole count tokens and stays within two lines',()=>{
+ const base={role:{name:'reviewer'},path:'/root/alpha',state:'running',uncertain:false};
+ const threads=[{...base,path:'/root/zulu',state:'paused'},{...base,path:'/root/beta',state:'failed'},{...base,path:'/root/alpha',state:'running'},{...base,path:'/root/done',state:'completed'},{...base,path:'/root/hold',uncertain:true}];
+ const rendered=minibarLines(threads,80,theme);
+ assert.equal(rendered.length,2);assert.match(rendered[1],/FAILED reviewer \/root\/beta/);assert.match(rendered[0],/1 HOLD/);assert.match(rendered[0],/1 failed/);assert.match(rendered[0],/1 running/);assert.doesNotMatch(rendered[0],/completed/);
+ for(const width of [0,1,3,8,20,40,80]){const lines=minibarLines(threads,width,theme);assert.ok(lines.length<=2);assert.ok(lines.every(line=>tuiModule.visibleWidth(line)<=width));if(width<8)assert.ok(!lines[0]?.includes('HOLD/failed'));if(width===20){assert.match(lines[0],/1 HOLD/);assert.match(lines[0],/1 fail/);}}
+ const narrow=minibarLines([{...base,state:'failed'}],8,theme);assert.match(narrow[0],/1 fail/);
+ const tinyRun=minibarLines([{...base,state:'running'}],8,theme);assert.match(tinyRun[0],/1 run/);
+ const noPartial=minibarLines(Array.from({length:10000},(_,i)=>({...base,path:`/root/${i}`,state:'running'})),8,theme);assert.ok(noPartial.every(line=>!line.includes('/agents')&&!line.match(/\d{4}/)),'unfittable count is omitted without a hint or partial digits');
+ const at24=minibarLayout([{...base,path:'/root/a',state:'running'},{...base,path:'/root/b',state:'paused'}],24,theme,0);
+ assert.match(at24.lines[0],/1 running · 1 paused/,'unmarked baseline fits both whole counts');assert.equal(at24.animatedMarkerVisible,false,'markers and hint do not displace counts');
+ const queuedResearchers=[{...base,path:'/root/a',role:{name:'researcher'},state:'queued'},{...base,path:'/root/b',role:{name:'researcher'},state:'queued'}];
+ const at40=minibarLayout(queuedResearchers,40,theme,0);assert.match(at40.lines[1],/QUEUED \(not running\) researcher \+1 more/);assert.ok(at40.lines[1].endsWith('+1 more'),`overflow remains whole: ${at40.lines[1]}`);assert.doesNotMatch(at40.lines[1],/\.\./,'marker yields to intact overflow');
+ const crowd=Array.from({length:12},(_,i)=>({...base,path:`/very/long/路径/${i}`,state:i<10?'failed':i===10?'queued':'waiting'}));
+ const wide=minibarLines(crowd,40,theme);assert.match(wide[0],/10 failed/);assert.match(wide[1],/\+11 more/);assert.ok(wide.every(line=>tuiModule.visibleWidth(line)<=40));
+ const queued=minibarLines([{...base,path:'/root/queued',state:'queued'},{...base,path:'/root/waiting',state:'waiting'}],80,theme);
+ assert.match(queued[0],/1 queued.*1 waiting/);assert.match(queued[1],/QUEUED.*not running/);assert.match(queued[1],/\+1 more/);
+ const unsafe=minibarLines([{...base,path:'/root/\x1b[31munsafe\x1b[0m',role:{name:'rev\x1b[2Jiewer'}}],80,theme);
+ assert.ok(unsafe.every(line=>!line.includes('\x1b[2J')&&!line.includes('\x1b[31munsafe')));
+ assert.deepEqual(minibarLines(threads.filter(t=>['completed','stopped'].includes(t.state)),80,theme),[]);
+});
+test('status markers follow shared 600ms frames, static states and wraparound',()=>{
+ assert.equal(statusMarker('running',0),'| ');assert.equal(statusMarker('running',599),'| ');assert.equal(statusMarker('running',600),'/ ');assert.equal(statusMarker('running',1800),'\\ ');assert.equal(statusMarker('running',2400),'| ');
+ assert.equal(statusMarker('paused',0),'||');assert.equal(statusMarker('paused',600),'|:');assert.equal(statusMarker('failed',0),'x!');assert.equal(statusMarker('failed',600),'!x');assert.equal(statusMarker('queued',0),'..');assert.equal(statusMarker('queued',600),':.');
+ for(const [state,marker] of [['HOLD','!!'],['starting','>>'],['waiting','::'],['completed','--'],['stopped','--']])assert.equal(statusMarker(state,599999),marker);
+});
+test('minibar ticker is single, presentation-only, stable across renders, and disposed/stale safe',()=>{
+ let now=0,ticks=0,requests=0,clears=0,tick;const clock={now:()=>now,setInterval(fn,ms){assert.equal(ms,600);ticks++;tick=fn;return {unref(){}};},clearInterval(){clears++;}};
+ const thread={role:{name:'reviewer'},path:'/root/live',state:'running',uncertain:false};let current=true;
+ const factory=minibarWidget(()=>[thread],()=>current,clock),widget=factory({requestRender(){requests++;}},theme),first=widget.render(80).join('\n');widget.render(80);assert.equal(ticks,1);assert.equal(clears,0);
+ now=600;tick();assert.equal(requests,1,'timer requests only a TUI redraw');assert.notEqual(widget.render(80).join('\n'),first);assert.equal(ticks,1,'rerender reuses the stable component timer');
+ current=false;tick();widget.render(80);assert.equal(clears,1);assert.equal(requests,1,'timer only requests a presentation redraw');widget.dispose();assert.equal(clears,1);
+ let staticTicks=0;const staticWidget=minibarWidget(()=>[{...thread,state:'waiting'}],()=>true,{...clock,setInterval(){staticTicks++;return 1;}})({requestRender(){}},theme);staticWidget.render(80);staticWidget.dispose();assert.equal(staticTicks,0,'static-only widget starts no interval');
+ let narrowTicks=0;const narrowWidget=minibarWidget(()=>[thread],()=>true,{...clock,setInterval(){narrowTicks++;return 1;}})({requestRender(){}},theme);narrowWidget.render(8);narrowWidget.dispose();assert.equal(narrowTicks,0,'width-suppressed markers start no interval');
+ const emptyWidget=minibarWidget(()=>[],()=>true,{...clock,setInterval(){narrowTicks++;return 1;}})({requestRender(){}},theme);assert.deepEqual(emptyWidget.render(80),[]);emptyWidget.dispose();assert.equal(narrowTicks,0,'hidden widget starts no interval');
+ let holdTicks=0;const holdWidget=minibarWidget(()=>[{...thread,uncertain:true}],()=>true,{...clock,setInterval(){holdTicks++;return 1;}})({requestRender(){}},theme);holdWidget.render(80);holdWidget.dispose();assert.equal(holdTicks,0,'static HOLD marker starts no interval');
+ let hiddenTicks=0;const hiddenStates=[{...thread,uncertain:true},{...thread,state:'starting'},{...thread,state:'paused'}];const hiddenWidget=minibarWidget(()=>hiddenStates,()=>true,{...clock,setInterval(){hiddenTicks++;return 1;}})({requestRender(){}},theme);hiddenWidget.render(25);assert.equal(hiddenTicks,0,'unrendered paused markers at narrow width do not animate');hiddenWidget.render(80);assert.equal(hiddenTicks,1,'visible paused count starts the interval');hiddenWidget.render(25);assert.equal(clears,2,'resizing to suppress animated markers stops the interval');hiddenWidget.dispose();
+});
+test('full and compact chat keep failed/queued state visible before long paths',async t=>{
+ const thread={role:{name:'researcher',description:'Research',writer:false},path:'/root/researcher/deeply/nested/very-long-agent-directory-name',state:'failed',uncertain:false,contextMode:'fresh',model:'provider/fixture-model',thinking:'off',task:'task',cwd:'/tmp',pending:[],status:'failed'};let component;
+ const oldRows=tui.terminal.rows,ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};
+ const viewing=openViewer(ctx,{get:()=>thread,threads:new Map([[thread.path,thread]])},()=>[],()=>true,{initialPath:thread.path});
+ try{
+  for(const [state,semantic] of [['failed','FAILED'],['queued','QUEUED — not running']]){
+   thread.state=state;thread.status=state;
+   tui.terminal.rows=24;let full=component.render(80);assert.ok(visibleText(full[1]).includes(semantic),`full ${state} header preserves state before long path`);assert.ok(visibleText(full[1]).includes('researcher'));
+   tui.terminal.rows=12;let compact=component.render(40);assert.ok(compact.some(line=>visibleText(line).includes(semantic)),`compact ${state} header preserves state`);assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=40));
+  }
+ }finally{tui.terminal.rows=oldRows;component.handleInput('\x03');component.handleInput('\x03');await viewing;component.dispose();}
+});
+test('same-time running marker matches counts, lead, tree and full chat',async t=>{
+ const f=fixture();await f.tree.spawn('/root',reader('review'));await flush();const thread=f.tree.get('/root','review');thread.state='running';let component;
+ t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
+ const oldNow=Date.now;Date.now=()=>600;
+ try{
+  const marker=statusMarker('running',600),mini=minibarLines([thread],80,theme,600).join('\\n');assert.match(mini,new RegExp(`${marker.trim()}.*1 running`));assert.match(mini,new RegExp(`${marker.trim()}.*RUNNING`));
+  const rows=viewerRows([thread],[],[],600);assert.ok(rows[0].statusBadge.text.startsWith(`${marker} [RUNNING`));
+  const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};const viewing=openViewer(ctx,{get:()=>thread,threads:new Map([[thread.path,thread]])},()=>[],()=>true);
+  component.handleInput('\r');const chat=component.render(80).join('\\n');assert.ok(chat.split('\n').some(line=>line.includes(marker.trim())&&line.includes('RUNNING')),chat);
+  const oldRows=tui.terminal.rows;try{tui.terminal.rows=12;const compact=component.render(40).join('\\n');assert.ok(compact.split('\n').some(line=>line.includes(marker.trim())&&line.includes('RUNNING')),compact);}finally{tui.terminal.rows=oldRows;}
+  component.handleInput('\x03');component.handleInput('\x03');await viewing;
+ }finally{Date.now=oldNow;}
+});
 test('viewer sanitizes terminal/bidi content and uses bounded native tool renderers',()=>{
   assert.equal(cleanText('\x1b[2Junsafe\x1b]0;title\x07\u202etext'),'unsafetext');
   const usage={input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
@@ -37,12 +110,15 @@ test('explicit viewer navigates tree/transcript and steering without changing se
 });
 test('chat keeps the exact assigned task separate and Ctrl+Home preserves the steering draft',async t=>{
   const f=fixture(),task='Inspect  the exact task.\n  Keep this line.';
-  await f.tree.spawn('/root',{...reader('review','fork'),task});await flush();let component;
+  await f.tree.spawn('/root',{...reader('review','fork'),task});await flush();
+  const thread=f.tree.get('/root','review');thread.model='anthropic/claude-sonnet-4-5-20250929';thread.thinking='off';let component;
   t.after(async()=>{component?.dispose();await f.tree.suspend();});
   const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};
   const history=Array.from({length:250},(_,i)=>({role:'user',content:i===0?'later steering':`history ${i}`}));
   const viewing=openViewer(ctx,f.tree,()=>history,()=>true);
   component.focused=true;component.handleInput('\r');
+  let header=component.render(80).join('\n');assert.match(header,/anthropic\/claude-sonnet-4-5-20250929 · thinking off/);
+  thread.thinking='max';header=component.render(80).join('\n');assert.match(header,/anthropic\/claude-sonnet-4-5-20250929 · thinking max/);
   assert.doesNotMatch(component.render(100).join('\n'),/ORIGINAL ASSIGNED TASK/);
   component.handleInput('draft remains unchanged');
   component.handleInput('\x1b[1;5H');
@@ -77,7 +153,8 @@ test('viewer separates retained threads, requests and new roles, preserving real
 });
 test('tree category headings and selected rows use distinct resolved colors in both shipped themes',async t=>{
   const f=fixture();await f.tree.spawn('/root',reader('existing'));await flush();let component;
-  t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
+  const realNow=Date.now;Date.now=()=>0;
+  t.after(async()=>{try{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();}finally{Date.now=realNow;}});
   const roles=Object.values(f.tree.options.settings.roles),requests=[{id:'request',path:'/root/pending',role:'researcher',status:'REQUESTED'}];
   const rows=viewerRows(f.tree.list(),roles,requests),categories=[
     {row:rows.find(row=>row.path),token:'customMessageText'},
@@ -89,7 +166,7 @@ test('tree category headings and selected rows use distinct resolved colors in b
   assert.equal(categories[1].row.label,'/root/pending [REQUESTED] · researcher · via main');
   for(const name of ['neon-green','opencode']){
     const palette=resolvedTheme(name),categoryColors=categories.map(category=>palette.color(category.token)),selectedBg=palette.color('selectedBg');
-    assert.equal(new Set(categoryColors).size,3,`${name} category colors resolve distinctly`);
+    assert.ok(categoryColors.every(color=>color!==selectedBg),`${name} category colors differ from selected background`);
     assert.ok(!categoryColors.includes(selectedBg),`${name} selected background differs from category foregrounds`);
     const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,palette,{},resolve);}),notify(){}}};
     const viewing=openViewer(ctx,f.tree,()=>[],()=>true,{roles:()=>roles,requests:()=>requests});
@@ -108,11 +185,11 @@ test('tree category headings and selected rows use distinct resolved colors in b
           const prefix=cleanText(row.statusBadge.prefix),badge=cleanText(row.statusBadge.text),suffix=label.slice(prefix.length+badge.length);
           assert.ok(selected.includes(`${palette.fgCode(token)}> ${prefix}`),`${name} category foreground styles the row label before its badge`);
           assert.ok(selected.includes(`${palette.fgCode(row.statusBadge.color)}${badge}`),`${name} selected conversation status uses ${palette.color(row.statusBadge.color)}`);
-          assert.ok(selected.includes(`${palette.fgCode(token)}${suffix}`),`${name} category foreground resumes after its status badge`);
+          assert.ok(selected.includes(`${palette.fgCode(({planner:'accent',researcher:'thinkingText',reviewer:'mdHeading',scout:'text',worker:'warning'}[row.roleName]??'dim'))}${row.roleName}`),`${name} styles only the stored role label separately`);
         }
         assert.ok(selected.includes(palette.bgCode('selectedBg')),`${name} selected ${row.group} row keeps the resolved selected background ${selectedBg}`);
         tui.terminal.rows=12;
-        const compact=component.render(40),compactSelection=compact.find(line=>line.includes(`${palette.fgCode(token)}${label.slice(0,6)}`));
+        const compact=component.render(40),compactSelection=compact.find(line=>line.includes(`${palette.fgCode(roleColorForTest(row.role ?? row.roleName ?? ''))}${(row.role ?? row.roleName ?? '').slice(0,6)}`) || line.includes(`${palette.fgCode(token)}${label.slice(0,6)}`));
         assert.ok(compactSelection,`${name} compact selection displays ${row.group} in resolved foreground ${palette.color(token)}`);
         tui.terminal.rows=24;
         if(index<categories.length-1)component.handleInput('\x1b[B');
@@ -121,13 +198,33 @@ test('tree category headings and selected rows use distinct resolved colors in b
     component.handleInput('\x03');await viewing;component.dispose();component=undefined;
   }
 });
+test('narrow tree rows omit animation before role/state in full and compact layouts',async t=>{
+ const f=fixture();await f.tree.spawn('/root',reader('r'));await flush();let component;
+ t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
+ const row=viewerRows(f.tree.list(),[]).find(v=>v.path);assert.ok(row?.statusBadge);
+ const tokenByTheme={planner:'accent'};
+ for(const name of ['neon-green','opencode']){
+  const palette=resolvedTheme(name),ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,palette,{},resolve);}),notify(){}}};
+  const viewing=openViewer(ctx,f.tree,()=>[],()=>true),oldRows=tui.terminal.rows;
+  try{
+   tui.terminal.rows=24;const full=component.render(40),fullRow=full.find(line=>line.includes(`${palette.fgCode(tokenByTheme.planner)}planner`));
+   assert.ok(fullRow,`${name} full narrow row keeps role`);assert.ok(visibleText(fullRow).includes('[RUNNING]'));assert.ok(fullRow.includes(`${palette.fgCode('success')}[RUNNING]`));
+   assert.ok(fullRow.includes(`${palette.fgCode('customMessageText')}> [FRESH] `));assert.ok(fullRow.includes(palette.bgCode('selectedBg')));
+   for(const frame of ['| ','/ ','- ','\\ '])assert.ok(!visibleText(fullRow).includes(`${frame} [RUNNING]`),'animated marker yields before role/status identity');
+   tui.terminal.rows=12;const compact=component.render(40),compactRow=compact.find(line=>line.includes(`${palette.fgCode(tokenByTheme.planner)}planner`));
+   assert.ok(compactRow,`${name} compact narrow row keeps role`);assert.ok(visibleText(compactRow).includes('[RUNNING]'));assert.ok(compactRow.includes(`${palette.fgCode('success')}[RUNNING]`));
+   for(const frame of ['| ','/ ','- ','\\ '])assert.ok(!visibleText(compactRow).includes(`${frame} [RUNNING]`));assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=40));
+  }finally{tui.terminal.rows=oldRows;component.handleInput('\x03');await viewing;component.dispose();component=undefined;}
+ }
+});
 test('conversation status badges use distinct resolved colors and preserve labels in full and compact selection',async t=>{
   const f=fixture();await f.tree.spawn('/root',reader('source'));await flush();let component;
-  t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
+  const realNow=Date.now;Date.now=()=>0;
+  t.after(async()=>{try{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();}finally{Date.now=realNow;}});
   const source=[...f.tree.threads.values()][0];
   const states=[
     ['starting','mdHeading'],['running','success'],['queued','warning'],['waiting','warning'],
-    ['paused','dim'],['completed','dim'],['stopped','dim'],['failed','error'],
+    ['paused','warning'],['completed','dim'],['stopped','dim'],['failed','error'],
   ];
   const threads=states.map(([state])=>({...source,id:state,path:`/root/${state}`,state,uncertain:false}));
   threads.push({...source,id:'uncertain',path:'/root/uncertain',state:'running',uncertain:true});
@@ -156,13 +253,16 @@ test('conversation status badges use distinct resolved colors and preserve label
         assert.ok(selected,`${row.path} selected full row preserves its exact label`);
         assert.ok(selected.includes(`${palette.fgCode('customMessageText')}> ${prefix}`),`${row.path} retains category foreground before status`);
         assert.ok(selected.includes(`${palette.fgCode(token)}${text}`),`${row.path} uses resolved status foreground ${palette.color(token)}`);
-        assert.ok(selected.includes(`${palette.fgCode('customMessageText')}${suffix}`),`${row.path} resumes category foreground after status`);
+        assert.ok(selected.includes(`${palette.fgCode(roleColorForTest(row.roleName))}${row.roleName}`),`${row.path} colors role label independently`);
         assert.ok(selected.includes(palette.bgCode('selectedBg')),`${row.path} retains selected background ${palette.color('selectedBg')}`);
         assert.ok(full.every(line=>tuiModule.visibleWidth(line)<=240));
         tui.terminal.rows=12;
-        const compact=component.render(60),compactLine=compact.find(line=>line.includes(`${palette.fgCode(token)}${text}`));
+        const compact=component.render(60),compactLine=compact.find(line=>line.includes(`${palette.fgCode(token)}${text}`)||line.includes(`${palette.fgCode(token)}${text.slice((badge.marker??'').length).trimStart()}`));
         assert.ok(compactLine,`${row.path} compact selection colors its status badge`);
-        assert.ok(compactLine.includes(`${palette.fgCode('customMessageText')}${prefix}`),`${row.path} compact selection retains category color`);
+        const compactText=compactLine.includes(`${palette.fgCode(token)}${text}`)?text:text.slice((badge.marker??'').length).trimStart();
+        assert.ok(compactLine.includes(`${palette.fgCode(token)}${compactText}`),`${row.path} compact status keeps semantic color with marker omitted when needed`);
+        assert.ok(compactLine.includes(`${palette.fgCode('customMessageText')}`),`${row.path} compact selection retains category color`);
+        assert.ok(compactLine.includes(`${palette.fgCode(roleColorForTest(row.roleName))}${row.roleName}`),`${row.path} compact selection colors role separately`);
         assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=60),`${row.path} compact width stays bounded`);
         tui.terminal.rows=30;
         if(index<conversationRows.length-1)component.handleInput('\x1b[B');

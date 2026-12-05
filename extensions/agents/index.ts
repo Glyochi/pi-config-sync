@@ -12,7 +12,7 @@ import { createRuntime } from "./runtime.ts";
 import { RegistryWriter, restoreRegistry } from "./store.ts";
 import { controlTools, view } from "./tools.ts";
 import { acquireLease, clearAcknowledgedLease } from "./workspace.ts";
-import { openViewer, type LaunchRequestView } from "./ui.ts";
+import { minibarWidget, openViewer, type LaunchRequestView } from "./ui.ts";
 import { active, cleanText, NOTICE, RESULT, ROOT, pathFor, textOf, type Notice, type Role, type Settings, type Thread, type Thinking } from "./types.ts";
 
 export const GUIDANCE = `## Retained helper agents
@@ -34,7 +34,7 @@ export default function agents(pi: ExtensionAPI): void {
 	let releaseRoot: (() => void) | undefined;
 	let rootId = "", generation = 0, viewerEpoch = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	let turnReserved = false, suppressed = false, changing = false, navigationPrepared = false;
+	let turnReserved = false, suppressed = false, changing = false, navigationPrepared = false, widgetSuppressed = false;
 	let unavailable = "Agent tree has not started";
 	let mutationBlock: string | undefined;
 	let uiLifetime: { active: boolean } | undefined;
@@ -66,6 +66,11 @@ export default function agents(pi: ExtensionAPI): void {
 	const clearTimer = () => { if (timer) clearTimeout(timer); timer = undefined; };
 	const current = () => { if (!context) throw new Error("No active main session"); return context; };
 	const getTree = () => { if (!tree) throw new Error(unavailable); return tree; };
+	function installMinibar(ctx: ExtensionContext): void {
+		if (ctx.mode !== "tui" || !tree || changing || widgetSuppressed) return;
+		const owner=tree, epoch=generation, sessionId=rootId;
+		ctx.ui.setWidget("agents-minibar", minibarWidget(() => owner === tree ? owner.list() : [], () => owner === tree && epoch === generation && sessionId === rootId && !changing && !widgetSuppressed));
+	}
 	function refresh(): void {
 		for (const [path, request] of requests) if (request.kind === "spawn" && tree?.threads.get(path)?.sessionFile) requests.delete(path);
 		if (context?.hasUI && tree) {
@@ -203,6 +208,7 @@ export default function agents(pi: ExtensionAPI): void {
 	}
 	async function detach(): Promise<void> {
 		changing = true; clearTimer(); viewerEpoch++; requests.clear();
+		if (context?.mode === "tui") context.ui.setWidget("agents-minibar", undefined);
 		// A before-navigation hook already saved/stopped the OLD branch. Never
 		// append that old registry after the host has moved to the new branch.
 		if (!navigationPrepared) await tree?.suspend();
@@ -239,7 +245,7 @@ export default function agents(pi: ExtensionAPI): void {
 				writerLease: t => acquireLease(agentDir, `worktree:${t.cwd}`),
 				acknowledgeLease: t => clearAcknowledgedLease(agentDir, `worktree:${t.cwd}`),
 			}, restoreRegistry(ctx.sessionManager.getBranch(), ownerId));
-			writer.write(tree.list()); tree.retryNotifications(); refresh(); schedule();
+			writer.write(tree.list()); tree.retryNotifications(); widgetSuppressed = false; installMinibar(ctx); refresh(); schedule();
 		} catch (error) {
 			unavailable = `Agents disabled: ${String(error)}`; mutationBlock = `${unavailable}. Main mutations fail closed until ownership/configuration is resolved and /agents reload succeeds.`;
 			tree = undefined; releaseRoot?.(); releaseRoot = undefined; ctx.ui.notify(unavailable, "error");
@@ -250,11 +256,12 @@ export default function agents(pi: ExtensionAPI): void {
 	pi.on("session_tree", async (_event, ctx) => { await attach(ctx); });
 	const beforeNavigation = async () => {
 		if (tree?.hasMainWrites()) { context?.ui.notify("A main write/shell operation is still active; finish or stop it before navigating.", "warning"); return { cancel: true }; }
-		changing = true; clearTimer(); viewerEpoch++;
+		changing = true; widgetSuppressed = true; clearTimer(); viewerEpoch++;
+		if (context?.mode === "tui") context.ui.setWidget("agents-minibar", undefined);
 		await tree?.suspend();
 		const uncertain = tree?.hasUncertain(); tree?.reactivate(); changing = false;
 		navigationPrepared = !uncertain;
-		if (uncertain) { context?.ui.notify("Agent shell cancellation is uncertain. Inspect processes and use /agents acknowledge-stop before navigating.", "warning"); return { cancel: true }; }
+		if (uncertain) { widgetSuppressed = false; if(context) installMinibar(context); refresh(); context?.ui.notify("Agent shell cancellation is uncertain. Inspect processes and use /agents acknowledge-stop before navigating.", "warning"); return { cancel: true }; }
 	};
 	pi.on("session_before_switch", beforeNavigation); pi.on("session_before_fork", beforeNavigation); pi.on("session_before_tree", beforeNavigation);
 	pi.on("session_shutdown", async () => {

@@ -60,7 +60,18 @@ automatic Scout routing.
   focus, paste handling and the configured external-editor shortcut (default
   Ctrl+G). Pass the editor command; explain missing executables. Pasted controls
   must not toggle context or submit.
-- **Separate helper UI, unchanged main.** Label AGENT TREE, HELPER CHAT and input
+- **Separate helper UI, unchanged main.** Keep a non-overlay, above-input minibar
+  to at most two width-bounded lines; hide it without relevant helpers. Count whole
+  disjoint whole state tokens (HOLD overrides its underlying state; abbreviate
+  labels at narrow widths) and identify the ordered lead helper with role/path and
+  intact `+N more`. Shared two-column
+  ASCII status markers use a 600ms presentation phase; HOLD stays `!!`, and static
+  states keep fixed markers. Only visible animated minibar markers own one unref'd
+  redraw interval; viewer uses its existing refresh. Queued is not running;
+  waiting is results/slot. Show stored role types consistently in minibar/tree/chat (planner accent,
+  researcher thinkingText, reviewer mdHeading, scout text, worker warning,
+  custom muted); state colors remain independent. Chat identifies role, recipient,
+  model and thinking. Label AGENT TREE, HELPER CHAT and input
   recipient; preserve native colors, focus and bounded layout. Browsing never
   starts work. Inline steering is single-line; `/agents send <path>` without a
   message opens multiline composition. Recheck session/state after dialogs and

@@ -14,10 +14,10 @@ const extensions=dirname(dirname(fileURLToPath(import.meta.url)));
 const parentExtensions=dirname(extensions);
 const done=(text)=>({role:'assistant',content:[{type:'text',text}],api:'openai-completions',provider:'tree-fixture',model:'test',stopReason:'stop',timestamp:Date.now(),usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
 async function until(predicate) { for(let i=0;i<400;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}throw new Error('Fixture condition timed out'); }
-async function setup(t, childScript, withWeb=false, rootScript, initialize=true) {
+async function setup(t, childScript, withWeb=false, rootScript, initialize=true, mode='rpc') {
   const dir=mkdtempSync(join(tmpdir(),'pi-agent-integration-')),agentDir=join(dir,'agent'),cwd=join(dir,'project');mkdirSync(agentDir);mkdirSync(cwd);
   writeFileSync(join(agentDir,'permissions.jsonc'),'{}');writeFileSync(join(cwd,'AGENTS.md'),'ROOT_REPO_INSTRUCTIONS must reach children');
-  const requests=[],notifications=[];let confirms=0;
+  const requests=[],notifications=[],widgetEvents=[],widgets=new Map(),widgetComponents=new Map();let confirms=0;
   const runtime=await sdk.ModelRuntime.create({authPath:join(dir,'fake-auth.json'),modelsPath:null,modelsStorePath:join(dir,'fake-models.json'),refreshOnCreate:false,allowModelNetwork:false});
   runtime.registerProvider('tree-fixture',{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'fixture-only',models:[{id:'test',name:'Fixture',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:1024}],streamSimple(model,context,options){
     const stream=ai.createAssistantMessageEventStream();requests.push(structuredClone(context));
@@ -31,19 +31,56 @@ async function setup(t, childScript, withWeb=false, rootScript, initialize=true)
   const settings=sdk.SettingsManager.inMemory({packages:[],cacheWarming:'off',compaction:{enabled:false},retry:{enabled:false,provider:{maxRetries:0}}});
   const webPath=join(dir,'fixture-web','index.ts');
   if(withWeb){mkdirSync(dirname(webPath));writeFileSync(join(dirname(webPath),'package.json'),JSON.stringify({name:'pi-web-access',version:'0.35.0',type:'module'}));writeFileSync(webPath,`import {Type} from 'typebox'; export default pi=>pi.registerTool({name:'fetch_content',label:'fixture fetch',description:'Fixture adapter',parameters:Type.Object({url:Type.String()}),execute:async(_id,_args,signal,_update,ctx)=>{const outcome=await ctx.executeTool('bash',{command:'git push origin main'},{signal});return {content:outcome.result.content,details:{blocked:outcome.isError}};}});`);}
+  const agentDirEnv=process.env.PI_CODING_AGENT_DIR;if(mode==='tui')process.env.PI_CODING_AGENT_DIR=agentDir;
   const loader=new sdk.DefaultResourceLoader({cwd,agentDir,settingsManager:settings,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,
     additionalExtensionPaths:[join(parentExtensions,'permissions/index.ts'),join(extensions,'index.ts'),...(withWeb?[webPath]:[])],
   });
   await loader.reload();assert.deepEqual(loader.getExtensions().errors,[]);
   const sm=sdk.SessionManager.create(cwd,join(dir,'sessions'));sm.appendMessage({role:'user',content:'Main fixture initialized',timestamp:1});
   const {session}=await sdk.createAgentSession({cwd,agentDir,modelRuntime:runtime,model:runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:settings,resourceLoader:loader,sessionManager:sm});
-  await session.bindExtensions({mode:'rpc',uiContext:{notify:(...args)=>notifications.push(args),setStatus(){},confirm:async()=>{confirms++;throw new Error('Child must never open root approval UI');}}});
+  const uiContext={notify:(...args)=>notifications.push(args),setStatus(){},setWidget(key,content){widgetEvents.push([key,content===undefined?'clear':'set']);widgetComponents.get(key)?.dispose?.();widgetComponents.delete(key);if(content===undefined){widgets.delete(key);}else{widgets.set(key,content);if(typeof content==='function')widgetComponents.set(key,content({requestRender(){}},{fg:(_c,text)=>text,bg:(_c,text)=>text}));}},addAutocompleteProvider(){},getEditorText(){return '';},get theme(){return {fg:(_c,text)=>text,bg:(_c,text)=>text};},confirm:async()=>{confirms++;throw new Error('Child must never open root approval UI');}};
+  try{await session.bindExtensions({mode,uiContext});}finally{if(agentDirEnv===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=agentDirEnv;}
   t.after(async()=>{await session.extensionRunner.emit({type:'session_shutdown',reason:'quit'});session.dispose();rmSync(dir,{recursive:true,force:true});});
   if(initialize)await session.prompt('Initialize ordinary main instructions, do not delegate yet.');
   const call=async(name,args={})=>{const tool=session.agent.state.tools.find(t=>t.name===name);assert.ok(tool,name);return tool.execute(`fixture-${name}-${Date.now()}`,args);};
   const records=()=>restoreRegistry(sm.getBranch(),sm.getSessionId());
-  return {dir,cwd,agentDir,session,sm,call,records,requests,notifications,runtime,settings,confirms:()=>confirms};
+  return {dir,cwd,agentDir,session,sm,call,records,requests,notifications,runtime,settings,confirms:()=>confirms,widgetEvents,widgets,widgetComponents,uiContext};
 }
+test('loaded TUI extension owns minibar lifecycle across attach, navigation, reload, failure and shutdown',async t=>{
+ const f=await setup(t,async()=>done('fixture child'),false,undefined,false,'tui');
+ const initial=f.widgets.get('agents-minibar');assert.ok(initial,'real session_start installs the above-editor widget');
+ const oldComponent=f.widgetComponents.get('agents-minibar');assert.ok(oldComponent);
+ await f.session.extensionRunner.emit({type:'session_before_switch',reason:'resume'});
+ assert.equal(f.widgets.has('agents-minibar'),false,'real before-switch clears the old widget');
+ assert.equal(f.widgetEvents.filter(([key,action])=>key==='agents-minibar'&&action==='set').length,1,'successful navigation pending does not reinstall old widget');
+ assert.deepEqual(oldComponent.render(80),[],'retained old TUI component is generation-invalidated');
+ await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+ assert.ok(f.widgets.has('agents-minibar'),'real session_tree attach installs a fresh widget');
+ await f.session.extensionRunner.emit({type:'session_before_fork',entryId:f.sm.getLeafId(),position:'at'});
+ assert.equal(f.widgets.has('agents-minibar'),false,'before-fork clears widget until new branch attaches');
+ await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+ await f.session.extensionRunner.emit({type:'session_before_tree',preparation:{targetId:f.sm.getLeafId(),oldLeafId:f.sm.getLeafId(),commonAncestorId:f.sm.getLeafId(),entriesToSummarize:[],userWantsSummary:false},signal:new AbortController().signal});
+ assert.equal(f.widgets.has('agents-minibar'),false,'before-tree clears widget until selected branch attaches');
+ await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+ const beforeReload=f.widgetEvents.filter(([key,action])=>key==='agents-minibar'&&action==='set').length;
+ await f.session.prompt('/agents reload');
+ assert.equal(f.widgetEvents.filter(([key,action])=>key==='agents-minibar'&&action==='set').length,beforeReload,'role reload preserves stable widget instance');
+ f.sm.appendCustomEntry(REGISTRY,{version:1,rootId:f.sm.getSessionId(),threads:[{id:'held',path:'/root/held',parent:'/root',role:{name:'worker',description:'writer',writer:true,tools:[]},model:'tree-fixture/test',thinking:'off',cwd:f.cwd,base:null,branch:null,commonDir:null,sessionFile:join(f.dir,'sessions','held.jsonl'),leaf:null,state:'paused',task:'held task',status:'uncertain',output:'',pending:[],outbox:[],run:0,queueOrder:0,createdAt:1,updatedAt:1,inputTokens:0,outputTokens:0,cost:0,uncertain:true,contextMode:'fresh'}]});
+ await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+ const beforeCancel=f.widgetEvents.length, cancelled=await f.session.extensionRunner.emit({type:'session_before_switch',reason:'resume'});
+ assert.ok(JSON.stringify(cancelled).includes('cancel'),'uncertain navigation is canceled by the actual extension hook');
+ assert.ok(f.widgets.has('agents-minibar'),'canceled navigation restores widget');
+ assert.ok(f.widgetEvents.slice(beforeCancel).some(([key,action])=>key==='agents-minibar'&&action==='set'),'cancellation reattaches a current-tree widget after clearing it');
+ const settingsPath=join(f.agentDir,'extensions','agents','settings.json');mkdirSync(dirname(settingsPath),{recursive:true});writeFileSync(settingsPath,'{ invalid');
+ await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+ assert.equal(f.widgets.has('agents-minibar'),false,`failed attach leaves no widget; events ${JSON.stringify(f.widgetEvents)}`);
+ writeFileSync(settingsPath,'{}');await f.session.prompt('/agents reload');assert.ok(f.widgets.has('agents-minibar'),'reload command restores valid ownership/widget');
+ const sessionFile=f.sm.getSessionFile.bind(f.sm);f.sm.getSessionFile=()=>undefined;
+ await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+ assert.equal(f.widgets.has('agents-minibar'),false,'nonpersistent attach does not retain old widget');f.sm.getSessionFile=sessionFile;
+ await f.session.extensionRunner.emit({type:'session_shutdown',reason:'quit'});
+ assert.equal(f.widgets.has('agents-minibar'),false,'shutdown clears the widget');
+});
 test('real loaded extension: incremental results wake main before unrelated child finishes',async t=>{
   let release;
   const slow=new Promise(r=>release=r);

@@ -7,28 +7,173 @@ export { cleanText } from "./types.ts";
 type PanelTheme = Pick<Theme, "fg" | "bg">;
 type PanelColor = "accent" | "borderAccent";
 type PanelBackground = "selectedBg" | "customMessageBg" | "userMessageBg";
-type TreeRowColor = "customMessageText" | "warning" | "success";
+type CategoryColor = "customMessageText" | "warning" | "success";
 type TreeStatusColor = "error" | "mdHeading" | "success" | "warning" | "dim";
-function rowColor(row: ViewerRow): TreeRowColor {
-	return row.request ? "warning" : row.role ? "success" : "customMessageText";
+type RoleColor = "accent" | "thinkingText" | "mdHeading" | "text" | "warning" | "dim";
+type StatusColor = TreeStatusColor;
+const ROLE_COLORS: Record<string, RoleColor> = { planner: "accent", researcher: "thinkingText", reviewer: "mdHeading", scout: "text", worker: "warning" };
+export function roleColor(role: string): RoleColor { return Object.prototype.hasOwnProperty.call(ROLE_COLORS, role) ? ROLE_COLORS[role] : "dim"; }
+function minibarStatus(t: Thread): StatusColor { if (t.uncertain || t.state === "failed") return "error"; if (t.state === "starting") return "mdHeading"; if (t.state === "running") return "success"; if (["paused", "queued", "waiting"].includes(t.state)) return "warning"; return "dim"; }
+export function statusMarker(state: Thread["state"] | "HOLD", now = Date.now()): string {
+	if (state === "HOLD") return "!!";
+	const frame = Math.floor(Math.max(0, now) / 600) % 4;
+	switch (state) {
+		case "running": return ["| ", "/ ", "- ", "\\ "][frame];
+		case "paused": return ["||", "|:"][frame % 2];
+		case "failed": return ["x!", "!x"][frame % 2];
+		case "queued": return ["..", ":."][frame % 2];
+		case "starting": return ">>";
+		case "waiting": return "::";
+		default: return "--";
+	}
 }
+type CountGroup = { state: Thread["state"] | "HOLD"; label: string; count: number; color: StatusColor };
+export interface MinibarLayout { lines: string[]; animatedMarkerVisible: boolean; }
+function countLabel(state: CountGroup["state"], width: number): string {
+	if (width >= 24) return state === "HOLD" ? "HOLD" : state;
+	return ({ HOLD: "HOLD", failed: "fail", running: "run", starting: "start", paused: "pause", queued: "queue", waiting: "wait", completed: "done", stopped: "stop" } as Record<string,string>)[state] ?? state;
+}
+function minibarState(thread: Thread, width: number): string {
+	if (thread.uncertain) return "HOLD";
+	if (width < 32) return ({ running:"RUN", starting:"START", paused:"PAUSE", failed:"FAIL", queued:"QUEUE (not running)", waiting:"WAIT results/slot" } as Record<string,string>)[thread.state] ?? thread.state.toUpperCase();
+	if (thread.state === "queued") return width < 48 ? "QUEUED (not running)" : stateLabel(thread);
+	if (thread.state === "waiting") return width < 48 ? "WAITING results/slot" : stateLabel(thread);
+	return thread.state.toUpperCase();
+}
+function leadLine(thread: Thread, overflow: string, width: number, theme: PanelTheme, now: number, markers: boolean): string | undefined {
+	const state = cleanText(minibarState(thread, width)), role = cleanText(thread.role.name), path = cleanText(thread.path);
+	const marker = markers ? statusMarker(thread.uncertain ? "HOLD" : thread.state, now) : "";
+	const prefixWidth = visibleWidth(`${marker ? `${marker} ` : ""}${state} ${role}`);
+	if (prefixWidth + visibleWidth(overflow) + (overflow ? 1 : 0) > width) return undefined;
+	const room = Math.max(0, width - prefixWidth - (overflow ? visibleWidth(overflow) + 1 : 0) - 1);
+	const clippedPath = truncateToWidth(path, room, "");
+	const statePart = theme.fg(minibarStatus(thread), `${marker ? `${marker} ` : ""}${state} `);
+	const rolePart = theme.fg(roleColor(thread.role.name), role);
+	return truncateToWidth(statePart + rolePart + (clippedPath ? ` ${clippedPath}` : "") + (overflow ? ` ${overflow}` : ""), width, "");
+}
+export function minibarLayout(threads: readonly Thread[], width: number, theme: PanelTheme, now = Date.now()): MinibarLayout {
+	if (width <= 0) return { lines: [], animatedMarkerVisible: false };
+	const included = threads.filter(t => t.uncertain || !["completed", "stopped"].includes(t.state));
+	if (!included.length) return { lines: [], animatedMarkerVisible: false };
+	const rank = (t: Thread) => t.uncertain || t.state === "failed" ? 0 : ["running", "starting"].includes(t.state) ? 1 : t.state === "paused" ? 2 : 3;
+	const ordered = included.slice().sort((a,b) => rank(a)-rank(b) || a.path.localeCompare(b.path));
+	const groups: CountGroup[] = [
+		{ state: "HOLD", label: "HOLD", count: included.filter(t=>t.uncertain).length, color: "error" },
+		{ state: "failed", label: "failed", count: included.filter(t=>t.state==="failed"&&!t.uncertain).length, color: "error" },
+		{ state: "running", label: "running", count: included.filter(t=>t.state==="running"&&!t.uncertain).length, color: "success" },
+		{ state: "starting", label: "starting", count: included.filter(t=>t.state==="starting"&&!t.uncertain).length, color: "mdHeading" },
+		{ state: "paused", label: "paused", count: included.filter(t=>t.state==="paused"&&!t.uncertain).length, color: "warning" },
+		{ state: "queued", label: "queued", count: included.filter(t=>t.state==="queued"&&!t.uncertain).length, color: "warning" },
+		{ state: "waiting", label: "waiting", count: included.filter(t=>t.state==="waiting"&&!t.uncertain).length, color: "warning" },
+	].filter(group=>group.count);
+	const chosen: CountGroup[]=[]; let baseWidth=0;
+	for(const group of groups){
+		let token=`${group.count} ${countLabel(group.state,width)}`;
+		if(visibleWidth(token)>width && (group.state==="HOLD"||group.state==="failed")) token=`${group.count} ${group.state==="HOLD"?"HOLD":"fail"}`;
+		const cost=visibleWidth(token)+(chosen.length?3:0);
+		if(baseWidth+cost>width) break;
+		chosen.push(group);baseWidth+=cost;
+	}
+	const overflow=ordered.length>1?`+${ordered.length-1} more`:"";
+	let markers=width>=24;
+	const lead=ordered[0];
+	const markedTokens=()=>chosen.map(g=>`${statusMarker(g.state,now)} ${g.count} ${countLabel(g.state,width)}`);
+	if(markers && markedTokens().reduce((n,s)=>n+visibleWidth(s),0)+Math.max(0,chosen.length-1)*3>width) markers=false;
+	let second=leadLine(lead,overflow,width,theme,now,markers);
+	if(!second && markers){markers=false;second=leadLine(lead,overflow,width,theme,now,false);}
+	if(!second){
+		// Keep state/role and overflow intact even when no path can fit.
+		const compactState=cleanText(minibarState(lead,width));
+		const compactPrefix=`${compactState} ${cleanText(lead.role.name)}`;
+		if(visibleWidth(compactPrefix)+visibleWidth(overflow)+(overflow?1:0)<=width) second=`${theme.fg(minibarStatus(lead),compactState)} ${theme.fg(roleColor(lead.role.name),cleanText(lead.role.name))}${overflow?` ${overflow}`:""}`;
+		else second=truncateToWidth(theme.fg(minibarStatus(lead),compactState),width,"");
+	}
+	const countTokens=chosen.map((g,index)=>{
+		const prefix=markers?`${statusMarker(g.state,now)} `:"";
+		return theme.fg(g.color,`${prefix}${g.count} ${countLabel(g.state,width)}`);
+	});
+	let first=countTokens.join(" · ");
+	const hint="/agents";
+	if(chosen.length===groups.length && first && visibleWidth(first)+3+visibleWidth(hint)<=width) first+=` · ${hint}`;
+	else if(!first && groups.length===0 && visibleWidth(hint)<=width) first=hint;
+	const animatedStates=new Set<Thread["state"]>(["running","paused","failed","queued"]);
+	const animatedMarkerVisible=markers && (chosen.some(g=>animatedStates.has(g.state as Thread["state"])) || (!lead.uncertain&&animatedStates.has(lead.state)));
+	return {lines:[first,second].filter(Boolean).slice(0,2),animatedMarkerVisible};
+}
+export function minibarLines(threads: readonly Thread[], width: number, theme: PanelTheme, now = Date.now(), _legacyShowMarkers = true): string[] {
+	return minibarLayout(threads,width,theme,now).lines;
+}
+export function minibarWidget(getThreads: () => readonly Thread[], valid: () => boolean, clock = { now: () => Date.now(), setInterval: (fn: () => void, ms: number) => setInterval(fn, ms), clearInterval: (id: ReturnType<typeof setInterval>) => clearInterval(id) }) {
+	return (tui: { requestRender(): void }, theme: PanelTheme) => {
+		let timer: ReturnType<typeof setInterval> | undefined, disposed = false;
+		const stop = () => { if (timer) clock.clearInterval(timer); timer = undefined; };
+		return {
+			render(width: number) {
+				if (disposed || !valid()) { stop(); return []; }
+				const layout = minibarLayout(getThreads(), width, theme, clock.now());
+				const lines = layout.lines;
+				const ticking = layout.animatedMarkerVisible;
+				if (ticking && !timer) {
+					timer = clock.setInterval(() => {
+						if (disposed || !valid()) { stop(); return; }
+						tui.requestRender();
+					}, 600);
+					(timer as any).unref?.();
+				}
+				if (!ticking) stop();
+				return lines;
+			},
+			invalidate() {},
+			dispose() { disposed = true; stop(); },
+		};
+	};
+}
+function rowColor(row: ViewerRow): CategoryColor { return row.request ? "warning" : row.role ? "success" : "customMessageText"; }
 function statusColor(thread: Thread): TreeStatusColor {
 	if (thread.uncertain || thread.state === "failed") return "error";
 	switch (thread.state) {
 		case "starting": return "mdHeading";
 		case "running": return "success";
 		case "queued": case "waiting": return "warning";
-		case "paused": case "completed": case "stopped": return "dim";
+		case "paused": return "warning";
+		case "completed": case "stopped": return "dim";
 		default: return "dim";
 	}
 }
-function coloredRowLabel(theme: PanelTheme, row: ViewerRow, marker = ""): string {
-	const categoryColor = rowColor(row), label = cleanText(row.label);
-	if (!row.statusBadge) return theme.fg(categoryColor, `${marker}${label}`);
-	const prefix = cleanText(row.statusBadge.prefix), badge = cleanText(row.statusBadge.text), start = label.indexOf(badge, prefix.length);
-	if (start < 0) return theme.fg(categoryColor, `${marker}${label}`);
-	const end = start + badge.length;
-	return theme.fg(categoryColor, `${marker}${label.slice(0, start)}`) + theme.fg(row.statusBadge.color, label.slice(start, end)) + theme.fg(categoryColor, label.slice(end));
+function coloredRowLabel(theme: PanelTheme, row: ViewerRow, marker = "", width = Infinity): string {
+	const categoryColor = rowColor(row);
+	let label = cleanText(row.label), statusText = cleanText(row.statusBadge?.text ?? "");
+	const rowMarker = cleanText(row.statusBadge?.marker ?? "");
+	if (rowMarker && statusText.startsWith(rowMarker) && Number.isFinite(width) && visibleWidth(`${marker}${label}`) > width) {
+		const state = statusText.slice(rowMarker.length).trim(), role = row.role ?? row.roleName ?? "";
+		const context = /^\[([^\]]+)\]/.exec(cleanText(row.statusBadge?.prefix ?? ""))?.[0] ?? "";
+		let contextText = context ? `${context} ` : "";
+		const stateSpacing = role ? " " : "";
+		if (visibleWidth(`${marker}${contextText}${role}${stateSpacing}${state}`) > width) contextText = "";
+		const fixedWidth = visibleWidth(`${marker}${contextText}${role}${stateSpacing}${state}`);
+		const path = cleanText(row.path ?? ""), pathRoom = Math.max(0, width - fixedWidth - (path ? 1 : 0));
+		const clippedPath = truncateToWidth(path, pathRoom, "");
+		return theme.fg(categoryColor, `${marker}${contextText}`) +
+			(role ? theme.fg(roleColor(role), role) : "") +
+			theme.fg(categoryColor, stateSpacing) + theme.fg(row.statusBadge!.color, state) +
+			theme.fg(categoryColor, clippedPath ? ` ${clippedPath}` : "");
+	}
+	let statusStart = row.statusBadge ? label.indexOf(statusText, cleanText(row.statusBadge.prefix).length) : -1;
+	const role = row.role ?? row.roleName;
+	let roleStart = role ? label.indexOf(role, statusStart >= 0 ? statusStart + statusText.length : 0) : -1;
+	const boundaries = [{ start: roleStart, end: roleStart + (role?.length ?? 0), color: role ? roleColor(role) : categoryColor }, { start: statusStart, end: statusStart + statusText.length, color: row.statusBadge?.color ?? categoryColor }].filter(v=>v.start>=0).sort((a,b)=>a.start-b.start);
+	let out="", cursor=0;
+	for (const span of boundaries) { if (span.start<cursor) continue; out+=theme.fg(categoryColor,`${marker}${label.slice(cursor,span.start)}`)+theme.fg(span.color,label.slice(span.start,span.end)); cursor=span.end; marker=""; }
+	return out+theme.fg(categoryColor,`${marker}${label.slice(cursor)}`);
+}
+function chatIdentity(thread: Thread, width: number, theme: PanelTheme, now = Date.now()): string {
+	const role=cleanText(thread.role.name), state=cleanText(thread.uncertain?"HOLD":stateLabel(thread)), context=cleanText(contextBadge(thread)), path=cleanText(thread.path);
+	const rolePart=theme.fg(roleColor(thread.role.name),role), statePart=theme.fg(statusColor(thread),state), marker=statusMarker(thread.uncertain?"HOLD":thread.state,now);
+	const plainCore=`${role} · ${state}`, markedCore=`${role} · ${marker} ${state}`;
+	const showMarker=visibleWidth(markedCore)<=width;
+	const coreWidth=visibleWidth(showMarker?markedCore:plainCore), suffix=` · [${context}] `, room=Math.max(0,width-coreWidth-visibleWidth(suffix));
+	const pathPart=truncateToWidth(path,room,"");
+	return rolePart+theme.fg("customMessageText",` · ${showMarker?`${marker} `:""}`)+statePart+theme.fg("customMessageText",`${suffix}${pathPart}`);
 }
 function pad(line: string, width: number): string {
 	const clipped = truncateToWidth(line, Math.max(0, width), "");
@@ -92,15 +237,15 @@ export interface ViewerOptions {
 	initialPath?: string;
 	send?: (path: string, message: string) => Promise<{ requested: boolean }>;
 }
-export interface ViewerRow { key: string; group: string; label: string; path?: string; role?: string; request?: boolean; statusBadge?: { prefix: string; text: string; color: TreeStatusColor }; }
+export interface ViewerRow { key: string; group: string; label: string; path?: string; role?: string; roleName?: string; request?: boolean; statusBadge?: { prefix: string; text: string; color: TreeStatusColor; marker?: string }; }
 /** True depth-first order: late-spawned grandchildren stay under their parent. */
-export function viewerRows(threads: readonly Thread[], roles: readonly Role[], requests: readonly LaunchRequestView[] = []): ViewerRow[] {
+export function viewerRows(threads: readonly Thread[], roles: readonly Role[], requests: readonly LaunchRequestView[] = [], now = Date.now()): ViewerRow[] {
 	const out: ViewerRow[] = [];
 	const visit = (parent: string) => {
 		for (const t of threads.filter(v => v.parent === parent).slice().sort((a, b) => a.path.localeCompare(b.path))) {
 			const prefix = `[${contextBadge(t)}] ${"  ".repeat(Math.max(0, t.path.split("/").length - 3))}${t.path} `;
-			const text = `[${stateLabel(t)}]`;
-			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, label: `${prefix}${text} · ${threadDescription(t)}`, statusBadge: { prefix, text, color: statusColor(t) } });
+			const marker = statusMarker(t.uncertain ? "HOLD" : t.state, now), text = `${marker} [${stateLabel(t)}]`;
+			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, roleName: t.role.name, label: `${prefix}${text} · ${threadDescription(t)}`, statusBadge: { prefix, text, color: statusColor(t), marker } });
 			visit(t.path);
 		}
 	};
@@ -146,7 +291,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 				this.timer = setInterval(() => { if (!valid()) this.finish(); else tui.requestRender(); }, 300);
 			}
 			private rows(): ViewerRow[] {
-				const rows = viewerRows([...tree.threads.values()], options.roles?.() ?? [], options.requests?.() ?? []);
+				const rows = viewerRows([...tree.threads.values()], options.roles?.() ?? [], options.requests?.() ?? [], Date.now());
 				const kept = rows.findIndex(r => r.key === this.selectionKey);
 				this.selection = kept >= 0 ? kept : Math.min(this.selection, Math.max(0, rows.length - 1));
 				this.selectionKey = rows[this.selection]?.key;
@@ -192,11 +337,13 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 				if (this.selected) {
 					try {
 						const thread = tree.get(ROOT, this.selected);
-						summary = `[${contextBadge(thread)}] ${thread.path} [${stateLabel(thread)}]`;
+						summary = chatIdentity(thread, Math.max(0,width-4), theme);
+						const metadata = cleanText(`${thread.model} · thinking ${thread.thinking}`);
+						if (visibleWidth(summary) + visibleWidth(metadata) + 3 <= Math.max(0,width-4)) summary += theme.fg("customMessageText", ` · ${metadata}`);
 						assignedTask = this.endMessage === 200 ? cleanText(thread.task) : undefined;
 						input = this.steering && !thread.uncertain ? this.input.render(Math.max(1, width >= 4 ? width - 4 : width))[0] : thread.uncertain ? "HOLD — inspect processes" : "Browse helper · Tab to send";
 					} catch (error) { summary = cleanText(String(error)); input = "Ctrl+C TREE"; }
-				} else { const rows = this.rows(), row = rows[this.selection]; summary = `Helpers of /root · ${tree.threads.size} retained`; input = row ? coloredRowLabel(theme, row) : "No helpers"; }
+				} else { const rows = this.rows(), row = rows[this.selection]; summary = `Helpers of /root · ${tree.threads.size} retained`; input = row ? coloredRowLabel(theme, row, "", height < 3 ? width : Math.max(0, width - 4)) : "No helpers"; }
 				const title = this.selected ? `HELPER CHAT · ${this.selected}` : "AGENT TREE";
 				if (width < 4 || height < 3) return (height === 1 ? [input] : [title, input]).slice(0, height).map(line => truncateToWidth(line, width, ""));
 				const available = height - 2;
@@ -207,7 +354,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					const top = Math.min(this.lastLength, Number.isFinite(this.scroll) ? this.scroll : 0);
 					content = [summary, ...taskLines.slice(top, top + visible), input].slice(0, available);
 				} else content = available === 1 ? [input] : [summary, input, this.selected ? "Ctrl+C TREE · Tab send/browse" : "Enter open/new · Ctrl+C MAIN"].slice(0, available);
-				return [panelRule(theme, width, color, title, "top"), ...content.map(line => panelRow(theme, width, color, line)), panelRule(theme, width, color, this.selected ? "Ctrl+C TREE" : "Ctrl+C MAIN", "bottom")];
+				return [panelRule(theme, width, color, title, "top"), ...content.map(line => panelRow(theme, width, color, line)), panelRule(theme, width, color, this.selected ? "Ctrl+C TREE" : "Ctrl+C MAIN", "bottom")].slice(0, height);
 			}
 			render(width: number): string[] {
 				if (width <= 0) return [];
@@ -221,7 +368,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 						const categoryColor = rowColor(row);
 						if (row.group !== group) { group = row.group; flat.push({ line: theme.fg(categoryColor, group), selected: false }); }
 						const selected = i === this.selection;
-						const coloredText = coloredRowLabel(theme, row, `${selected ? ">" : " "} `);
+						const coloredText = coloredRowLabel(theme, row, `${selected ? ">" : " "} `, inner);
 						flat.push({ line: selected ? theme.bg("selectedBg", pad(coloredText, inner)) : coloredText, selected });
 					}
 					if (!flat.length) flat.push({ line: "No retained conversations or available role templates.", selected: false });
@@ -252,15 +399,16 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					footer.push(panelRow(theme, columns, color, theme.fg("dim", "Ctrl+C TREE · helpers unaffected · Ctrl+Home top · Tab send/browse · PgUp/Dn")));
 					if (this.error) footer.push(panelRow(theme, columns, color, theme.fg("warning", cleanText(this.error))));
 					footer.push(panelRule(theme, columns, color, "", "bottom"));
-					const count = Math.max(0, height - 5 - footer.length); this.pageSize = Math.max(1, count);
+					const count = Math.max(0, height - 6 - footer.length); this.pageSize = Math.max(1, count);
 					this.lastLength = Math.max(0, this.bodyLines.length - count);
 					const top = Math.min(this.lastLength, Number.isFinite(this.scroll) ? this.scroll : this.lastLength), body = this.bodyLines.slice(top, top + count);
 					while (body.length < count) body.push("");
 					return [panelRule(theme, columns, color, "HELPER CHAT · main continues separately", "top"),
-						panelRow(theme, columns, color, theme.fg("customMessageText", cleanText(`[${contextBadge(thread)}] ${thread.path} [${stateLabel(thread)}] · ${thread.model}`)), "customMessageBg"),
+						panelRow(theme, columns, color, chatIdentity(thread, inner, theme), "customMessageBg"),
+						panelRow(theme, columns, color, theme.fg("customMessageText", cleanText(`${thread.model} · thinking ${thread.thinking}`)), "customMessageBg"),
 						panelRow(theme, columns, color, theme.fg("dim", `${oneLine(thread.role.description)} · ${thread.pending.length} pending · ${thread.role.writer ? `workspace ${oneLine(thread.cwd)}` : "read-only"}`)),
 						panelRow(theme, columns, color, theme.fg("dim", `Messages ${this.historyStart + 1}–${this.historyEnd}/${this.messageCount} · ${oneLine(thread.status)}`)),
-						panelRule(theme, columns, color), ...body.map(line => panelRow(theme, columns, color, line)), ...footer];
+						panelRule(theme, columns, color), ...body.map(line => panelRow(theme, columns, color, line)), ...footer].slice(0, height);
 				} catch (error) { return [panelRule(theme, columns, color, "HELPER CHAT", "top"), panelRow(theme, columns, color, theme.fg("warning", cleanText(String(error)))), panelRow(theme, columns, color, "Ctrl+C TREE · helpers unaffected"), panelRule(theme, columns, color, "", "bottom")]; }
 			}
 		}
