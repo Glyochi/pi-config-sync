@@ -64,10 +64,11 @@ automatic Scout routing.
   to at most two width-bounded lines; hide it without relevant helpers. Count whole
   disjoint whole state tokens (HOLD overrides its underlying state; abbreviate
   labels at narrow widths) and identify the ordered lead helper with role/path and
-  intact `+N more`. Shared two-column
-  ASCII status markers use a 600ms presentation phase; HOLD stays `!!`, and static
-  states keep fixed markers. Only visible animated minibar markers own one unref'd
-  redraw interval; viewer uses its existing refresh. Queued is not running;
+  intact `+N more`. Running shares Pi TUI's ten-frame spinner at 80ms, with one
+  space before and after the glyph while preserving the two-column marker slot.
+  Paused/failed/queued and HOLD/starting/waiting/completed/stopped use static
+  markers. Only visible running minibar markers own one unref'd redraw interval;
+  viewer uses its existing refresh at 80ms. Queued is not running;
   waiting is results/slot. Show stored role types consistently in minibar/tree/chat (planner accent,
   researcher thinkingText, reviewer mdHeading, scout text, worker warning,
   custom muted); state colors remain independent. Chat identifies role, recipient,

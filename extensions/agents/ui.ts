@@ -14,14 +14,15 @@ type StatusColor = TreeStatusColor;
 const ROLE_COLORS: Record<string, RoleColor> = { planner: "accent", researcher: "thinkingText", reviewer: "mdHeading", scout: "text", worker: "warning" };
 export function roleColor(role: string): RoleColor { return Object.prototype.hasOwnProperty.call(ROLE_COLORS, role) ? ROLE_COLORS[role] : "dim"; }
 function minibarStatus(t: Thread): StatusColor { if (t.uncertain || t.state === "failed") return "error"; if (t.state === "starting") return "mdHeading"; if (t.state === "running") return "success"; if (["paused", "queued", "waiting"].includes(t.state)) return "warning"; return "dim"; }
+const RUNNING_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+const RUNNING_FRAME_MS = 80;
 export function statusMarker(state: Thread["state"] | "HOLD", now = Date.now()): string {
 	if (state === "HOLD") return "!!";
-	const frame = Math.floor(Math.max(0, now) / 600) % 4;
+	if (state === "running") return `${RUNNING_FRAMES[Math.floor(Math.max(0, now) / RUNNING_FRAME_MS) % RUNNING_FRAMES.length]} `;
 	switch (state) {
-		case "running": return ["| ", "/ ", "- ", "\\ "][frame];
-		case "paused": return ["||", "|:"][frame % 2];
-		case "failed": return ["x!", "!x"][frame % 2];
-		case "queued": return ["..", ":."][frame % 2];
+		case "paused": return "Ⅱ ";
+		case "failed": return "✗ ";
+		case "queued": return "… ";
 		case "starting": return ">>";
 		case "waiting": return "::";
 		default: return "--";
@@ -29,6 +30,7 @@ export function statusMarker(state: Thread["state"] | "HOLD", now = Date.now()):
 }
 type CountGroup = { state: Thread["state"] | "HOLD"; label: string; count: number; color: StatusColor };
 export interface MinibarLayout { lines: string[]; animatedMarkerVisible: boolean; }
+function markerSlot(marker: string): string { return marker.endsWith(" ") ? marker : `${marker} `; }
 function countLabel(state: CountGroup["state"], width: number): string {
 	if (width >= 24) return state === "HOLD" ? "HOLD" : state;
 	return ({ HOLD: "HOLD", failed: "fail", running: "run", starting: "start", paused: "pause", queued: "queue", waiting: "wait", completed: "done", stopped: "stop" } as Record<string,string>)[state] ?? state;
@@ -42,12 +44,12 @@ function minibarState(thread: Thread, width: number): string {
 }
 function leadLine(thread: Thread, overflow: string, width: number, theme: PanelTheme, now: number, markers: boolean): string | undefined {
 	const state = cleanText(minibarState(thread, width)), role = cleanText(thread.role.name), path = cleanText(thread.path);
-	const marker = markers ? statusMarker(thread.uncertain ? "HOLD" : thread.state, now) : "";
-	const prefixWidth = visibleWidth(`${marker ? `${marker} ` : ""}${state} ${role}`);
+	const marker = markers ? markerSlot(statusMarker(thread.uncertain ? "HOLD" : thread.state, now)) : "";
+	const prefixWidth = visibleWidth(`${marker ? ` ${marker}` : ""}${state} ${role}`);
 	if (prefixWidth + visibleWidth(overflow) + (overflow ? 1 : 0) > width) return undefined;
 	const room = Math.max(0, width - prefixWidth - (overflow ? visibleWidth(overflow) + 1 : 0) - 1);
 	const clippedPath = truncateToWidth(path, room, "");
-	const statePart = theme.fg(minibarStatus(thread), `${marker ? `${marker} ` : ""}${state} `);
+	const statePart = theme.fg(minibarStatus(thread), `${marker ? ` ${marker}` : ""}${state} `);
 	const rolePart = theme.fg(roleColor(thread.role.name), role);
 	return truncateToWidth(statePart + rolePart + (clippedPath ? ` ${clippedPath}` : "") + (overflow ? ` ${overflow}` : ""), width, "");
 }
@@ -77,8 +79,8 @@ export function minibarLayout(threads: readonly Thread[], width: number, theme: 
 	const overflow=ordered.length>1?`+${ordered.length-1} more`:"";
 	let markers=width>=24;
 	const lead=ordered[0];
-	const markedTokens=()=>chosen.map(g=>`${statusMarker(g.state,now)} ${g.count} ${countLabel(g.state,width)}`);
-	if(markers && markedTokens().reduce((n,s)=>n+visibleWidth(s),0)+Math.max(0,chosen.length-1)*3>width) markers=false;
+	const markedTokens=()=>chosen.map(g=>`${markerSlot(statusMarker(g.state,now))}${g.count} ${countLabel(g.state,width)}`);
+	if(markers && markedTokens().reduce((n,s)=>n+visibleWidth(s),0)+Math.max(0,chosen.length-1)*3+(chosen.length?1:0)>width) markers=false;
 	let second=leadLine(lead,overflow,width,theme,now,markers);
 	if(!second && markers){markers=false;second=leadLine(lead,overflow,width,theme,now,false);}
 	if(!second){
@@ -89,14 +91,14 @@ export function minibarLayout(threads: readonly Thread[], width: number, theme: 
 		else second=truncateToWidth(theme.fg(minibarStatus(lead),compactState),width,"");
 	}
 	const countTokens=chosen.map((g,index)=>{
-		const prefix=markers?`${statusMarker(g.state,now)} `:"";
+		const prefix=markers?`${index===0?" ":""}${markerSlot(statusMarker(g.state,now))}`:"";
 		return theme.fg(g.color,`${prefix}${g.count} ${countLabel(g.state,width)}`);
 	});
 	let first=countTokens.join(" · ");
 	const hint="/agents";
 	if(chosen.length===groups.length && first && visibleWidth(first)+3+visibleWidth(hint)<=width) first+=` · ${hint}`;
 	else if(!first && groups.length===0 && visibleWidth(hint)<=width) first=hint;
-	const animatedStates=new Set<Thread["state"]>(["running","paused","failed","queued"]);
+	const animatedStates=new Set<Thread["state"]>(["running"]);
 	const animatedMarkerVisible=markers && (chosen.some(g=>animatedStates.has(g.state as Thread["state"])) || (!lead.uncertain&&animatedStates.has(lead.state)));
 	return {lines:[first,second].filter(Boolean).slice(0,2),animatedMarkerVisible};
 }
@@ -117,7 +119,7 @@ export function minibarWidget(getThreads: () => readonly Thread[], valid: () => 
 					timer = clock.setInterval(() => {
 						if (disposed || !valid()) { stop(); return; }
 						tui.requestRender();
-					}, 600);
+					}, RUNNING_FRAME_MS);
 					(timer as any).unref?.();
 				}
 				if (!ticking) stop();
@@ -143,24 +145,24 @@ function statusColor(thread: Thread): TreeStatusColor {
 function coloredRowLabel(theme: PanelTheme, row: ViewerRow, marker = "", width = Infinity): string {
 	const categoryColor = rowColor(row);
 	let label = cleanText(row.label), statusText = cleanText(row.statusBadge?.text ?? "");
-	const rowMarker = cleanText(row.statusBadge?.marker ?? "");
-	if (rowMarker && statusText.startsWith(rowMarker) && Number.isFinite(width) && visibleWidth(`${marker}${label}`) > width) {
-		const state = statusText.slice(rowMarker.length).trim(), role = row.role ?? row.roleName ?? "";
+	const rowMarker = cleanText(row.statusBadge?.marker ?? ""), role = row.role ?? row.roleName;
+	let statusStart = row.statusBadge ? label.indexOf(statusText, cleanText(row.statusBadge.prefix).length) : -1;
+	let roleStart = role ? label.indexOf(role, statusStart >= 0 ? statusStart + statusText.length : 0) : -1;
+	const roleEnd = roleStart >= 0 ? roleStart + role.length : -1;
+	if (rowMarker && statusText.startsWith(rowMarker) && Number.isFinite(width) && roleEnd >= 0 && visibleWidth(`${marker}${label.slice(0,roleEnd)}`) > width) {
+		const state = statusText.slice(rowMarker.length).trim(), roleName = role ?? "";
 		const context = /^\[([^\]]+)\]/.exec(cleanText(row.statusBadge?.prefix ?? ""))?.[0] ?? "";
 		let contextText = context ? `${context} ` : "";
-		const stateSpacing = role ? " " : "";
-		if (visibleWidth(`${marker}${contextText}${role}${stateSpacing}${state}`) > width) contextText = "";
-		const fixedWidth = visibleWidth(`${marker}${contextText}${role}${stateSpacing}${state}`);
+		const stateSpacing = roleName ? " " : "";
+		if (visibleWidth(`${marker}${contextText}${roleName}${stateSpacing}${state}`) > width) contextText = "";
+		const fixedWidth = visibleWidth(`${marker}${contextText}${roleName}${stateSpacing}${state}`);
 		const path = cleanText(row.path ?? ""), pathRoom = Math.max(0, width - fixedWidth - (path ? 1 : 0));
 		const clippedPath = truncateToWidth(path, pathRoom, "");
 		return theme.fg(categoryColor, `${marker}${contextText}`) +
-			(role ? theme.fg(roleColor(role), role) : "") +
+			(roleName ? theme.fg(roleColor(roleName), roleName) : "") +
 			theme.fg(categoryColor, stateSpacing) + theme.fg(row.statusBadge!.color, state) +
 			theme.fg(categoryColor, clippedPath ? ` ${clippedPath}` : "");
 	}
-	let statusStart = row.statusBadge ? label.indexOf(statusText, cleanText(row.statusBadge.prefix).length) : -1;
-	const role = row.role ?? row.roleName;
-	let roleStart = role ? label.indexOf(role, statusStart >= 0 ? statusStart + statusText.length : 0) : -1;
 	const boundaries = [{ start: roleStart, end: roleStart + (role?.length ?? 0), color: role ? roleColor(role) : categoryColor }, { start: statusStart, end: statusStart + statusText.length, color: row.statusBadge?.color ?? categoryColor }].filter(v=>v.start>=0).sort((a,b)=>a.start-b.start);
 	let out="", cursor=0;
 	for (const span of boundaries) { if (span.start<cursor) continue; out+=theme.fg(categoryColor,`${marker}${label.slice(cursor,span.start)}`)+theme.fg(span.color,label.slice(span.start,span.end)); cursor=span.end; marker=""; }
@@ -168,12 +170,12 @@ function coloredRowLabel(theme: PanelTheme, row: ViewerRow, marker = "", width =
 }
 function chatIdentity(thread: Thread, width: number, theme: PanelTheme, now = Date.now()): string {
 	const role=cleanText(thread.role.name), state=cleanText(thread.uncertain?"HOLD":stateLabel(thread)), context=cleanText(contextBadge(thread)), path=cleanText(thread.path);
-	const rolePart=theme.fg(roleColor(thread.role.name),role), statePart=theme.fg(statusColor(thread),state), marker=statusMarker(thread.uncertain?"HOLD":thread.state,now);
-	const plainCore=`${role} · ${state}`, markedCore=`${role} · ${marker} ${state}`;
+	const rolePart=theme.fg(roleColor(thread.role.name),role), statePart=theme.fg(statusColor(thread),state), marker=markerSlot(statusMarker(thread.uncertain?"HOLD":thread.state,now));
+	const plainCore=`${role} · ${state}`, markedCore=`${role} · ${marker}${state}`;
 	const showMarker=visibleWidth(markedCore)<=width;
 	const coreWidth=visibleWidth(showMarker?markedCore:plainCore), suffix=` · [${context}] `, room=Math.max(0,width-coreWidth-visibleWidth(suffix));
 	const pathPart=truncateToWidth(path,room,"");
-	return rolePart+theme.fg("customMessageText",` · ${showMarker?`${marker} `:""}`)+statePart+theme.fg("customMessageText",`${suffix}${pathPart}`);
+	return rolePart+theme.fg("customMessageText",` · ${showMarker?marker:""}`)+statePart+theme.fg("customMessageText",`${suffix}${pathPart}`);
 }
 function pad(line: string, width: number): string {
 	const clipped = truncateToWidth(line, Math.max(0, width), "");
@@ -244,7 +246,7 @@ export function viewerRows(threads: readonly Thread[], roles: readonly Role[], r
 	const visit = (parent: string) => {
 		for (const t of threads.filter(v => v.parent === parent).slice().sort((a, b) => a.path.localeCompare(b.path))) {
 			const prefix = `[${contextBadge(t)}] ${"  ".repeat(Math.max(0, t.path.split("/").length - 3))}${t.path} `;
-			const marker = statusMarker(t.uncertain ? "HOLD" : t.state, now), text = `${marker} [${stateLabel(t)}]`;
+			const marker = markerSlot(statusMarker(t.uncertain ? "HOLD" : t.state, now)), text = `${marker}[${stateLabel(t)}]`;
 			out.push({ key: `thread:${t.path}`, group: "EXISTING CONVERSATIONS", path: t.path, roleName: t.role.name, label: `${prefix}${text} · ${threadDescription(t)}`, statusBadge: { prefix, text, color: statusColor(t), marker } });
 			visit(t.path);
 		}
@@ -288,7 +290,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					const sent = options.send ? options.send(path, value) : tree.steer(ROOT, path, value).then(() => ({ requested: false }));
 					void sent.then(result => { if (valid() && !this.finished) { this.input.setValue(""); this.error = result.requested ? "REQUESTED via main — not yet accepted by the helper." : "Input accepted (not proof of compliance)."; } }).catch(error => { if (valid() && !this.finished) this.error = String(error); }).finally(() => { if (valid() && !this.finished) tui.requestRender(); });
 				};
-				this.timer = setInterval(() => { if (!valid()) this.finish(); else tui.requestRender(); }, 300);
+				this.timer = setInterval(() => { if (!valid()) this.finish(); else tui.requestRender(); }, RUNNING_FRAME_MS);
 			}
 			private rows(): ViewerRow[] {
 				const rows = viewerRows([...tree.threads.values()], options.roles?.() ?? [], options.requests?.() ?? [], Date.now());

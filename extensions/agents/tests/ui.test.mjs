@@ -20,7 +20,7 @@ test('role palette uses the approved distinct theme tokens and mutes custom role
  assert.equal(roleColor('bespoke'),'dim');assert.equal(roleColor('constructor'),'dim');
  for(const name of ['neon-green','opencode']){const palette=resolvedTheme(name),colors=Object.values(expected).map(token=>palette.color(token));assert.equal(new Set(colors).size,5,`${name} role palette remains distinct`);
   const record={role:{name:'reviewer'},path:'/root/visual',state:'paused',uncertain:false};
-  const line=minibarLines([record],80,palette)[1];assert.ok(line.includes(`${palette.fgCode('warning')}|: PAUSED`)||line.includes(`${palette.fgCode('warning')}|| PAUSED`),`${name} minibar state uses independent warning color`);assert.ok(line.includes(`${palette.fgCode('mdHeading')}reviewer`),`${name} only the role label uses reviewer color`);
+  const line=minibarLines([record],80,palette)[1];assert.ok(line.includes(`${palette.fgCode('warning')} Ⅱ PAUSED`),`${name} minibar state uses independent warning color`);assert.ok(line.includes(`${palette.fgCode('mdHeading')}reviewer`),`${name} only the role label uses reviewer color`);
  }
 });
 test('minibar selects active agents deterministically, keeps whole count tokens and stays within two lines',()=>{
@@ -44,22 +44,26 @@ test('minibar selects active agents deterministically, keeps whole count tokens 
  assert.ok(unsafe.every(line=>!line.includes('\x1b[2J')&&!line.includes('\x1b[31munsafe')));
  assert.deepEqual(minibarLines(threads.filter(t=>['completed','stopped'].includes(t.state)),80,theme),[]);
 });
-test('status markers follow shared 600ms frames, static states and wraparound',()=>{
- assert.equal(statusMarker('running',0),'| ');assert.equal(statusMarker('running',599),'| ');assert.equal(statusMarker('running',600),'/ ');assert.equal(statusMarker('running',1800),'\\ ');assert.equal(statusMarker('running',2400),'| ');
- assert.equal(statusMarker('paused',0),'||');assert.equal(statusMarker('paused',600),'|:');assert.equal(statusMarker('failed',0),'x!');assert.equal(statusMarker('failed',600),'!x');assert.equal(statusMarker('queued',0),'..');assert.equal(statusMarker('queued',600),':.');
- for(const [state,marker] of [['HOLD','!!'],['starting','>>'],['waiting','::'],['completed','--'],['stopped','--']])assert.equal(statusMarker(state,599999),marker);
+test('running spinner follows shared 80ms frames, exact spacing and wraparound; other markers stay static',()=>{
+ const frames=['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
+ for(let index=0;index<frames.length;index++){assert.equal(statusMarker('running',index*80),`${frames[index]} `);assert.equal(tuiModule.visibleWidth(statusMarker('running',index*80)),2);}
+ assert.equal(statusMarker('running',79),'⠋ ');assert.equal(statusMarker('running',80),'⠙ ');assert.equal(statusMarker('running',799),'⠏ ');assert.equal(statusMarker('running',800),'⠋ ');
+ const formatted=minibarLines([{role:{name:'reviewer'},path:'/root/r',state:'running',uncertain:false}],80,theme,240);
+ assert.ok(formatted[0].includes(' ⠸ 1 running'),'count has exactly one preceding and following space');assert.ok(formatted[1].includes(' ⠸ RUNNING'),'lead has exactly one preceding and following space');
+ const fixed=[['HOLD','!!'],['paused','Ⅱ '],['failed','✗ '],['queued','… '],['starting','>>'],['waiting','::'],['completed','--'],['stopped','--']];
+ for(const [state,marker] of fixed)for(const now of [0,80,800,100000]){assert.equal(statusMarker(state,now),marker,`${state} is static at ${now}ms`);assert.equal(tuiModule.visibleWidth(marker),2,`${state} marker slot stays two columns`);}
 });
 test('minibar ticker is single, presentation-only, stable across renders, and disposed/stale safe',()=>{
- let now=0,ticks=0,requests=0,clears=0,tick;const clock={now:()=>now,setInterval(fn,ms){assert.equal(ms,600);ticks++;tick=fn;return {unref(){}};},clearInterval(){clears++;}};
+ let now=0,ticks=0,requests=0,clears=0,tick;const clock={now:()=>now,setInterval(fn,ms){assert.equal(ms,80);ticks++;tick=fn;return {unref(){}};},clearInterval(){clears++;}};
  const thread={role:{name:'reviewer'},path:'/root/live',state:'running',uncertain:false};let current=true;
  const factory=minibarWidget(()=>[thread],()=>current,clock),widget=factory({requestRender(){requests++;}},theme),first=widget.render(80).join('\n');widget.render(80);assert.equal(ticks,1);assert.equal(clears,0);
- now=600;tick();assert.equal(requests,1,'timer requests only a TUI redraw');assert.notEqual(widget.render(80).join('\n'),first);assert.equal(ticks,1,'rerender reuses the stable component timer');
+ now=80;tick();assert.equal(requests,1,'timer requests only a TUI redraw');assert.notEqual(widget.render(80).join('\n'),first);assert.equal(ticks,1,'rerender reuses the stable component timer');
  current=false;tick();widget.render(80);assert.equal(clears,1);assert.equal(requests,1,'timer only requests a presentation redraw');widget.dispose();assert.equal(clears,1);
- let staticTicks=0;const staticWidget=minibarWidget(()=>[{...thread,state:'waiting'}],()=>true,{...clock,setInterval(){staticTicks++;return 1;}})({requestRender(){}},theme);staticWidget.render(80);staticWidget.dispose();assert.equal(staticTicks,0,'static-only widget starts no interval');
+ let staticTicks=0;const staticStates=[{...thread,state:'waiting'},{...thread,state:'paused'},{...thread,state:'failed'},{...thread,state:'queued'},{...thread,state:'starting'},{...thread,uncertain:true}];const staticWidget=minibarWidget(()=>staticStates,()=>true,{...clock,setInterval(){staticTicks++;return 1;}})({requestRender(){}},theme);staticWidget.render(80);staticWidget.dispose();assert.equal(staticTicks,0,'paused/failed/queued/HOLD and other static markers start no interval');
  let narrowTicks=0;const narrowWidget=minibarWidget(()=>[thread],()=>true,{...clock,setInterval(){narrowTicks++;return 1;}})({requestRender(){}},theme);narrowWidget.render(8);narrowWidget.dispose();assert.equal(narrowTicks,0,'width-suppressed markers start no interval');
  const emptyWidget=minibarWidget(()=>[],()=>true,{...clock,setInterval(){narrowTicks++;return 1;}})({requestRender(){}},theme);assert.deepEqual(emptyWidget.render(80),[]);emptyWidget.dispose();assert.equal(narrowTicks,0,'hidden widget starts no interval');
- let holdTicks=0;const holdWidget=minibarWidget(()=>[{...thread,uncertain:true}],()=>true,{...clock,setInterval(){holdTicks++;return 1;}})({requestRender(){}},theme);holdWidget.render(80);holdWidget.dispose();assert.equal(holdTicks,0,'static HOLD marker starts no interval');
- let hiddenTicks=0;const hiddenStates=[{...thread,uncertain:true},{...thread,state:'starting'},{...thread,state:'paused'}];const hiddenWidget=minibarWidget(()=>hiddenStates,()=>true,{...clock,setInterval(){hiddenTicks++;return 1;}})({requestRender(){}},theme);hiddenWidget.render(25);assert.equal(hiddenTicks,0,'unrendered paused markers at narrow width do not animate');hiddenWidget.render(80);assert.equal(hiddenTicks,1,'visible paused count starts the interval');hiddenWidget.render(25);assert.equal(clears,2,'resizing to suppress animated markers stops the interval');hiddenWidget.dispose();
+ let hiddenTicks=0;const hiddenStates=[{...thread,uncertain:true},{...thread,state:'starting'},{...thread,state:'paused'}];const hiddenWidget=minibarWidget(()=>hiddenStates,()=>true,{...clock,setInterval(){hiddenTicks++;return 1;}})({requestRender(){}},theme);hiddenWidget.render(25);assert.equal(hiddenTicks,0,'static-only narrow layout does not animate');hiddenWidget.render(80);assert.equal(hiddenTicks,0,'visible paused marker remains static');
+ const visibleStates=[...hiddenStates,{...thread,state:'running'}];const visibleWidget=minibarWidget(()=>visibleStates,()=>true,{...clock,setInterval(){hiddenTicks++;return 1;}})({requestRender(){}},theme);visibleWidget.render(80);assert.equal(hiddenTicks,1,'a visible running spinner starts the interval');visibleWidget.render(23);assert.equal(clears,2,'resizing to suppress the running marker stops the interval');visibleWidget.dispose();hiddenWidget.dispose();
 });
 test('full and compact chat keep failed/queued state visible before long paths',async t=>{
  const thread={role:{name:'researcher',description:'Research',writer:false},path:'/root/researcher/deeply/nested/very-long-agent-directory-name',state:'failed',uncertain:false,contextMode:'fresh',model:'provider/fixture-model',thinking:'off',task:'task',cwd:'/tmp',pending:[],status:'failed'};let component;
@@ -78,13 +82,21 @@ test('same-time running marker matches counts, lead, tree and full chat',async t
  t.after(async()=>{if(component){component.handleInput('\x03');component.dispose();}await f.tree.suspend();});
  const oldNow=Date.now;Date.now=()=>600;
  try{
-  const marker=statusMarker('running',600),mini=minibarLines([thread],80,theme,600).join('\\n');assert.match(mini,new RegExp(`${marker.trim()}.*1 running`));assert.match(mini,new RegExp(`${marker.trim()}.*RUNNING`));
-  const rows=viewerRows([thread],[],[],600);assert.ok(rows[0].statusBadge.text.startsWith(`${marker} [RUNNING`));
+  const marker=statusMarker('running',600),mini=minibarLines([thread],80,theme,600).join('\\n');assert.match(mini,new RegExp(`${marker.trim()}.*1 running`));assert.match(mini,new RegExp(`${marker.trim()}.*RUNNING`));assert.ok(mini.includes(` ${marker}1 running`));assert.ok(mini.includes(` ${marker}RUNNING`));
+  const rows=viewerRows([thread],[],[],600);assert.ok(rows[0].statusBadge.text.startsWith(`${marker}[RUNNING`));
   const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};const viewing=openViewer(ctx,{get:()=>thread,threads:new Map([[thread.path,thread]])},()=>[],()=>true);
-  component.handleInput('\r');const chat=component.render(80).join('\\n');assert.ok(chat.split('\n').some(line=>line.includes(marker.trim())&&line.includes('RUNNING')),chat);
-  const oldRows=tui.terminal.rows;try{tui.terminal.rows=12;const compact=component.render(40).join('\\n');assert.ok(compact.split('\n').some(line=>line.includes(marker.trim())&&line.includes('RUNNING')),compact);}finally{tui.terminal.rows=oldRows;}
+  const tree=component.render(80).join('\\n');assert.ok(tree.includes(`${thread.path} ${marker}[RUNNING]`),tree);
+  component.handleInput('\r');const chat=component.render(80).join('\\n');assert.ok(chat.split('\n').some(line=>line.includes(marker.trim())&&line.includes('RUNNING')),chat);assert.ok(chat.includes(` · ${marker}RUNNING`),chat);
+  const oldRows=tui.terminal.rows;try{tui.terminal.rows=12;const compact=component.render(40).join('\\n');assert.ok(compact.split('\n').some(line=>line.includes(marker.trim())&&line.includes('RUNNING')),compact);assert.ok(compact.includes(` · ${marker}RUNNING`));}finally{tui.terminal.rows=oldRows;}
   component.handleInput('\x03');component.handleInput('\x03');await viewing;
  }finally{Date.now=oldNow;}
+});
+test('HOLD overrides underlying RUNNING with one static marker in every surface',async t=>{
+ const held={role:{name:'reviewer',description:'Review',writer:false},path:'/root/held',parent:'/root',state:'running',uncertain:true,contextMode:'fresh',model:'provider/test',thinking:'off',task:'task',cwd:'/tmp',pending:[],status:'held'};
+ const layout=minibarLayout([held],80,theme,800);assert.match(layout.lines[0],/!! 1 HOLD/);assert.match(layout.lines[1],/!! HOLD/);assert.doesNotMatch(layout.lines.join(' '),/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);assert.equal(layout.animatedMarkerVisible,false);
+ const row=viewerRows([held],[],[],800)[0];assert.ok(row.statusBadge.text.startsWith('!! [HOLD'));
+ let component;const ctx={mode:'tui',ui:{custom:factory=>new Promise(resolve=>{component=factory(tui,theme,{},resolve);}),notify(){}}};const viewing=openViewer(ctx,{get:()=>held,threads:new Map([[held.path,held]])},()=>[],()=>true,{initialPath:held.path});
+ try{component.render(80);assert.ok(component.render(80).join(' ').includes('!! HOLD'));const rows=tui.terminal.rows;try{tui.terminal.rows=12;assert.ok(component.render(40).join(' ').includes('!! HOLD'));}finally{tui.terminal.rows=rows;}}finally{if(component){component.handleInput('\x03');component.handleInput('\x03');await viewing;component.dispose();}}
 });
 test('viewer sanitizes terminal/bidi content and uses bounded native tool renderers',()=>{
   assert.equal(cleanText('\x1b[2Junsafe\x1b]0;title\x07\u202etext'),'unsafetext');
@@ -210,10 +222,10 @@ test('narrow tree rows omit animation before role/state in full and compact layo
    tui.terminal.rows=24;const full=component.render(40),fullRow=full.find(line=>line.includes(`${palette.fgCode(tokenByTheme.planner)}planner`));
    assert.ok(fullRow,`${name} full narrow row keeps role`);assert.ok(visibleText(fullRow).includes('[RUNNING]'));assert.ok(fullRow.includes(`${palette.fgCode('success')}[RUNNING]`));
    assert.ok(fullRow.includes(`${palette.fgCode('customMessageText')}> [FRESH] `));assert.ok(fullRow.includes(palette.bgCode('selectedBg')));
-   for(const frame of ['| ','/ ','- ','\\ '])assert.ok(!visibleText(fullRow).includes(`${frame} [RUNNING]`),'animated marker yields before role/status identity');
+   for(const frame of ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'])assert.ok(!visibleText(fullRow).includes(`${frame} [RUNNING]`),'animated marker yields before role/status identity');
    tui.terminal.rows=12;const compact=component.render(40),compactRow=compact.find(line=>line.includes(`${palette.fgCode(tokenByTheme.planner)}planner`));
    assert.ok(compactRow,`${name} compact narrow row keeps role`);assert.ok(visibleText(compactRow).includes('[RUNNING]'));assert.ok(compactRow.includes(`${palette.fgCode('success')}[RUNNING]`));
-   for(const frame of ['| ','/ ','- ','\\ '])assert.ok(!visibleText(compactRow).includes(`${frame} [RUNNING]`));assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=40));
+   for(const frame of ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'])assert.ok(!visibleText(compactRow).includes(`${frame} [RUNNING]`));assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=40));
   }finally{tui.terminal.rows=oldRows;component.handleInput('\x03');await viewing;component.dispose();component=undefined;}
  }
 });
@@ -262,7 +274,7 @@ test('conversation status badges use distinct resolved colors and preserve label
         const compactText=compactLine.includes(`${palette.fgCode(token)}${text}`)?text:text.slice((badge.marker??'').length).trimStart();
         assert.ok(compactLine.includes(`${palette.fgCode(token)}${compactText}`),`${row.path} compact status keeps semantic color with marker omitted when needed`);
         assert.ok(compactLine.includes(`${palette.fgCode('customMessageText')}`),`${row.path} compact selection retains category color`);
-        assert.ok(compactLine.includes(`${palette.fgCode(roleColorForTest(row.roleName))}${row.roleName}`),`${row.path} compact selection colors role separately`);
+        assert.ok(compactLine.includes(`${palette.fgCode(roleColorForTest(row.roleName))}${row.roleName}`),`${row.path} compact selection colors role separately: ${compactLine}`);
         assert.ok(compact.every(line=>tuiModule.visibleWidth(line)<=60),`${row.path} compact width stays bounded`);
         tui.terminal.rows=30;
         if(index<conversationRows.length-1)component.handleInput('\x1b[B');
