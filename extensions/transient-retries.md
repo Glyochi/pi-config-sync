@@ -17,13 +17,17 @@ spending cap or recovery deadline; parallel helpers multiply costs.
 Recognized non-quota HTTP 408/429/500/502/503/504/520/524, load,
 transport/timeout/stream-drop failures, and ordinary rate-limit throttling (for
 example `rate limit exceeded` or `rate_limit_exceeded`) remain eligible, including
-when a throttle is reported only in prose. Usage/token quota exhaustion is stricter:
-it requires positive reset evidence (for example a structured HTTP 429, recognized
-resettable provider codes, or an explicit reset window). Text merely quoting 429/503,
-generic quota errors, and `usage_not_included` alone are not reset evidence. Clear
-auth, permission, invalid configuration/request/model, plan exclusion, billing,
-balance, and hard-cap evidence wins over any transient status or reset signal.
-Ambiguous usage-quota failures and other unrecognized errors stop conservatively.
+when a throttle is reported only in prose. Usage/token quota exhaustion normally
+requires positive reset evidence (for example a structured HTTP 429, recognized
+resettable provider codes, or an explicit reset window). The exact Codex diagnostic
+`Codex error: The usage limit has been reached` is a narrow exception and retries
+even without reset evidence, using the same practically-unbounded native loop. After
+backoff reaches its 60s cap, it can continue retrying once per minute until recovery
+or stop. Text merely quoting 429/503, other generic quota errors, and
+`usage_not_included` alone are not reset evidence. Clear auth, permission, invalid
+configuration/request/model, plan exclusion, billing, balance, and hard-cap evidence
+wins over any transient status or reset signal. Other ambiguous usage-quota failures
+and unrecognized errors stop conservatively.
 Structured response status precedes prose; request/session boundaries clear it.
 Context overflow is left to Pi's native handling.
 

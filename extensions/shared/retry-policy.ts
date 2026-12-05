@@ -8,7 +8,7 @@ const terminal = new RegExp([
 	"unauthori[sz]ed|forbidden|permission (?:denied|required|rejected|invalid)|access.denied",
 	"invalid[ _-]?(?:api[ _-]?key|credentials?|config(?:uration)?|request|argument|parameter|model)",
 	"missing[ _-]?(?:api[ _-]?key|credentials?|config(?:uration)?)|configuration error|invalid URL|unknown (?:model|provider)|unsupported model|model not found",
-	"(?:api[ _-]?key|credentials?).{0,32}(?:invalid|missing|not (?:found|set|configured)|required)|no api[ _-]?key",
+	"(?:api[ _-]?key|credentials?).{0,32}(?:invalid|expired|missing|not (?:found|set|configured)|required)|no api[ _-]?key",
 	"insufficient[ _-]?(?:quota|funds|credits)|hard[ _-]?(?:quota|limit)|hard cap|out of (?:budget|credits)|available balance|negative balance|(?:insufficient|low|zero|negative).{0,24}balance|balance.{0,24}(?:insufficient|too low|exhausted|zero|negative|unavailable)",
 	"\\b(?:quota|usage[ _-]?limits?|tokens?[ _-]?limits?).{0,80}(?:check|review|verify).{0,48}(?:plan|billing)|(?:check|review|verify).{0,48}(?:plan|billing).{0,64}\\b(?:quota|usage[ _-]?limits?|tokens?[ _-]?limits?)\\b",
 	"\\bbilling\\b.{0,48}(?:hard cap|hard quota|past[ _-]?due|unpaid|overdue|declined|disabled|inactive|suspended|permanent|insufficient (?:funds|credits)|no (?:balance|credits))",
@@ -33,6 +33,9 @@ const quota = /\b(?:quota|insufficient[ _-]?quota|usage[ _-]?limits?|tokens?[ _-
 const resetWindow = /\bresets?_at\b|\breset(?:s|ting)?\s+(?:at|in|after|within|every|window)\b|\breset window\b|\btry again\b.{0,48}\b(?:in|after|at)\b.{0,24}(?:~?\s*\d+|a|one).{0,12}\b(?:seconds?|secs?|minutes?|mins?|hours?|days?)\b|\bavailable again\b.{0,48}\b(?:in|after|at)\b/i;
 const resettableCodes = /\b(?:subscription_sharing_usage_limit_exceeded|GoUsageLimitError|FreeUsageLimitError)\b/i;
 const codexResettableUsageLimit = /\busage_limit_reached\b/i;
+// This exact Codex denial is retryable without reset metadata; other generic
+// quota messages still require positive reset evidence.
+const codexUsageLimitReached = /^\s*codex error:\s*the usage limit has been reached\b/i;
 const codexTemporary = /\bsubscription_sharing_(?:usage_unavailable|user_unavailable)\b/i;
 const temporaryUsageAvailability = /\busage[ _-]?limits?.{0,48}temporarily unavailable\b/i;
 const resettableUsageTokenWindow = /\b(?:monthly|weekly|daily|hourly|rolling|5h|1d)[ _-]+(?:usage|tokens?)[ _-]+(?:limits?|quotas?|caps?)\b/i;
@@ -81,11 +84,12 @@ export function installRetryPolicy(pi: ExtensionAPI) {
 		// callback. Text quoting "429" or "503" cannot manufacture reset evidence.
 		const resettableQuota = requestStatus === 429 || resettableCodes.test(diagnostic) || resetWindow.test(diagnostic) ||
 			(codexResettableUsageLimit.test(diagnostic) && resetWindow.test(diagnostic));
+		const retryableQuota = resettableQuota || codexUsageLimitReached.test(diagnostic);
 		const temporaryCodexUsageUnavailable = codexTemporary.test(diagnostic) && temporaryUsageAvailability.test(diagnostic);
 		const quotaFailure = quota.test(diagnostic) && !temporaryCodexUsageUnavailable;
 		const transientCodexUnavailable = codexTemporary.test(diagnostic) && (!quota.test(diagnostic) || temporaryCodexUsageUnavailable);
 		const eligible = !permanent && (transientCodexUnavailable || (quotaFailure
-			? resettableQuota
+			? retryableQuota
 			: statusFailure ? temporaryStatuses.has(requestStatus) : (temporary.test(diagnostic) || transientStatusText.test(diagnostic))));
 		if (eligible && isRetryableAssistantError(message)) return;
 		// Structured status (or a known transport code) may be more specific than

@@ -55,6 +55,8 @@ for(const mode of ['main','child']) {
     'Provider returned error: 503; quota has been exceeded; please retry',
     'Provider returned error: 503 please retry; quota exceeded',
     'Provider returned error: 503 please retry; usage limit reached',
+    'Other provider error: The usage limit has been reached',
+    'quota exhausted; quoted Codex error: The usage limit has been reached',
     'HTTP 429; usage limit reached',
     'usage_not_included',
     'usage_limit_reached',
@@ -74,14 +76,14 @@ for(const mode of ['main','child']) {
       });
     }
   }
-  for(const diagnostic of ['503 service unavailable','HTTP 503','Provider returned error: 503','fetch failed: ECONNRESET','429 too many requests','rate limit exceeded','rate_limit_exceeded','subscription_sharing_usage_unavailable','subscription_sharing_user_unavailable','subscription_sharing_usage_unavailable: usage limits are temporarily unavailable','subscription_sharing_user_unavailable: usage limits are temporarily unavailable']) {
+  for(const diagnostic of ['503 service unavailable','HTTP 503','Provider returned error: 503','fetch failed: ECONNRESET','429 too many requests','Codex error: The usage limit has been reached','rate limit exceeded','rate_limit_exceeded','subscription_sharing_usage_unavailable','subscription_sharing_user_unavailable','subscription_sharing_usage_unavailable: usage limits are temporarily unavailable','subscription_sharing_user_unavailable: usage limits are temporarily unavailable']) {
     test(`${mode}: ${diagnostic} recovers through native retry`,async t=>{
       const f=await fixture(t,(_ctx,n)=>n===1?failure(diagnostic):success(),mode);await f.run();assert.equal(f.requests.length,2);
       assert.equal(f.messages().findLast(m=>m.role==='assistant').stopReason,'stop');
       if(mode==='child') { assert.deepEqual(f.calls,['task-1']);assert.ok(f.activities.some(x=>x.startsWith(`Retry 1/${Number.MAX_SAFE_INTEGER}`)));assert.ok(f.activities.includes('Retry recovered')); }
     });
-    if(diagnostic==='503 service unavailable') test(`${mode}: recovers after four failed requests without replaying the accepted prompt`,async t=>{
-      const f=await fixture(t,(_ctx,n)=>n<=4?failure('503 service unavailable',[{type:'text',text:`partial ${n}`} ]):success(),mode);
+    if(['503 service unavailable','Codex error: The usage limit has been reached'].includes(diagnostic)) test(`${mode}: ${diagnostic} recovers after four failed requests without replaying the accepted prompt`,async t=>{
+      const f=await fixture(t,(_ctx,n)=>n<=4?failure(diagnostic,[{type:'text',text:`partial ${n}`} ]):success(),mode);
       await f.run();assert.equal(f.requests.length,5);assert.equal(f.messages().findLast(m=>m.role==='assistant').stopReason,'stop');
       const file=mode==='main'?f.root.getSessionFile():f.thread.sessionFile;
       const raw=sdk.SessionManager.open(file).getBranch();
@@ -128,7 +130,7 @@ for(const mode of ['main','child']) {
     const last=f.messages().findLast(m=>m.role==='assistant');assert.match(last.errorMessage,/unclassified/);
     assert.equal(last.content.at(-1).text,'Original provider diagnostic (verbatim):\nquota exceeded; 503 please retry');
   });
-  for(const diagnostic of ['401 Unauthorized','HTTP 401','insufficient_quota','You exceeded your current quota; check your plan and billing details','authentication rejected','authentication failed','failed authentication','expired auth token','expired credentials','revoked auth token','invalid authentication token','usage_not_included','billing hard cap exceeded','hard quota exceeded','account balance is insufficient','Payment required','billing account is past due','usage_not_included: this usage is not included in your plan','This usage is not included in your plan.','This usage is excluded by your plan.','This usage is not covered by your plan.']) test(`${mode}: terminal evidence beats structured 429 and reset wording: ${diagnostic}`,async t=>{
+  for(const diagnostic of ['401 Unauthorized','HTTP 401','API key expired','Codex error: The usage limit has been reached; hard cap exceeded','Codex error: The usage limit has been reached; billing hard cap exceeded','Codex error: The usage limit has been reached; usage is not included in your plan','insufficient_quota','You exceeded your current quota; check your plan and billing details','authentication rejected','authentication failed','failed authentication','expired auth token','expired credentials','revoked auth token','invalid authentication token','usage_not_included','billing hard cap exceeded','hard quota exceeded','account balance is insufficient','Payment required','billing account is past due','usage_not_included: this usage is not included in your plan','This usage is not included in your plan.','This usage is excluded by your plan.','This usage is not covered by your plan.']) test(`${mode}: terminal evidence beats structured 429 and reset wording: ${diagnostic}`,async t=>{
     const f=await fixture(t,async(_ctx,_n,options)=>{await options.onResponse?.({status:429,headers:{}},{});return failure(`${diagnostic}; try again in 5 minutes`);},mode);
     await f.run().catch(()=>{});assert.equal(f.requests.length,1);assert.match(f.messages().findLast(m=>m.role==='assistant').errorMessage,/permanent/);
   });

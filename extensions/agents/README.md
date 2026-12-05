@@ -71,9 +71,11 @@ Recognized temporary HTTP/load/network/timeout failures and ordinary rate-limit
 throttles (including prose such as `rate limit exceeded` or
 `rate_limit_exceeded`) can recover in the same conversation without a new user
 prompt, replaying the task packet, or re-running completed tools. Usage/token quota
-retries require positive reset evidence; authentication, configuration, permission,
-clear plan/billing exclusion and hard-cap evidence wins over transient-looking
-wrappers. Generic/ambiguous usage-quota errors stop.
+retries generally require positive reset evidence; the exact Codex diagnostic
+`Codex error: The usage limit has been reached` is an exception and retries without
+reset evidence, potentially once per minute until recovery or stop. Authentication,
+configuration, permission, clear plan/billing exclusion and hard-cap evidence wins
+over transient-looking wrappers. Other generic/ambiguous usage-quota errors stop.
 Original diagnostics and partial failed responses remain in native history;
 normalized diagnostics are labeled as verbatim assistant text. Context overflow
 remains on Pi's native compaction path (child compaction stays disabled). Native

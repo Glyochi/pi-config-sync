@@ -106,8 +106,11 @@ automatic Scout routing.
   native transient classifier rather than the shared quota policy. Assistant
   provider failures use the shared policy: context overflow stays native; ordinary
   rate-limit throttles remain transient; terminal auth/configuration/permission/clear
-  billing or hard-cap evidence wins; usage-quota errors need positive reset evidence;
-  ambiguous usage quotas stop. Native backoff keeps the active slot/writer lease.
+  billing or hard-cap evidence wins; usage-quota errors generally need positive reset
+  evidence, except the exact Codex diagnostic `Codex error: The usage limit has been
+  reached`, which retries without it and may continue once per minute until recovery
+  or stop. Other ambiguous usage quotas stop. Native backoff keeps the active
+  slot/writer lease.
   Recovery continues the same session
   without task-packet replay or completed-tool re-execution. Preserve partial
   history/usage and labeled diagnostics, exactly-once control consumption, true
