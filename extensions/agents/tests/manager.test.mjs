@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentTree } from '../manager.ts';
+import { parseSettings } from '../config.ts';
 import { fixture, flush, reader, writer, deferred } from './helpers.mjs';
 
 test('three total levels, fresh context cannot bypass depth, and caller identity scopes access', async () => {
@@ -95,6 +96,79 @@ test('stop subtree leaves siblings alive; forgetting preserves data and refuses 
   await f.tree.stop('/root','p'); assert.equal(f.tree.get('/root','p/kid').state,'stopped'); assert.equal(f.tree.get('/root','other').state,'running');
   const notices=f.notices.length; await f.tree.suspend(); assert.equal(f.notices.length,notices,'navigation/shutdown does not wake main');
   f.tree.forget('p'); assert.equal(f.tree.list().length,1);
+});
+test('agent_release checks capacity, persists removal, preserves delivered survivor packets and starts fresh identity at reused path', async () => {
+  const f=fixture({settings:parseSettings({maxActive:1,maxRetained:32})});
+  for(let i=0;i<32;i++) { await f.tree.spawn('/root',reader(`full-${i}`)); await flush(); await f.finish(`/root/full-${i}`); }
+  await assert.rejects(f.tree.spawn('/root',reader('overflow')),/Retained-agent limit/);
+  const survivor=f.tree.threads.get('/root/full-1'); survivor.pending.push({id:'already-delivered',kind:'result',text:'preserve'});
+  const old=f.tree.threads.get('/root/full-0'), oldId=old.id, oldSession=old.sessionFile;
+  const result=f.tree.release('/root','full-0');
+  const persisted=f.writes.at(-1); assert.ok(!persisted.some(t=>t.id===oldId));
+  assert.deepEqual(persisted.find(t=>t.path==='/root/full-1').pending,[{id:'already-delivered',kind:'result',text:'preserve'}]);
+  const restored=new AgentTree({...f.tree.options,persist(){}},persisted);
+  assert.deepEqual(restored.get('/root','full-1').pending,[{id:'already-delivered',kind:'result',text:'preserve'}]);
+  assert.ok(!restored.list().some(t=>t.id===oldId));
+  await f.tree.spawn('/root',reader('full-0')); await flush();
+  assert.notEqual(f.tree.get('/root','full-0').id,oldId); assert.notEqual(f.tree.get('/root','full-0').sessionFile,oldSession);
+  assert.equal(result.released[0].artifact.sessionFile,oldSession);
+  await f.tree.suspend();
+});
+test('working coordinator can release only a settled descendant, not self, ancestor, or sibling', async () => {
+  const f=fixture(); await f.tree.spawn('/root',reader('p')); await f.tree.spawn('/root',reader('sibling')); await flush();
+  await f.tree.spawn('/root/p',reader('child')); await flush(); await f.finish('/root/p/child');
+  f.tree.threads.get('/root/p').pending=[];
+  assert.throws(()=>f.tree.release('/root/p','/root/p'),/descendants/);
+  assert.throws(()=>f.tree.release('/root/p','/root'),/descendants/);
+  assert.throws(()=>f.tree.release('/root/p','/root/sibling'),/descendants/);
+  assert.equal(f.tree.release('/root/p','child').released.length,1);
+  await f.tree.suspend();
+});
+test('successful subtree release removes every terminal descendant but preserves sibling conversations', async () => {
+  const f=fixture(); await f.tree.spawn('/root',reader('parent')); await f.tree.spawn('/root',reader('sibling')); await flush();
+  await f.tree.spawn('/root/parent',reader('child')); await flush();
+  for(const path of ['/root/parent/child','/root/parent']) await f.finish(path);
+  const ids=['/root/parent','/root/parent/child'].map(path=>f.tree.threads.get(path).id);
+  f.tree.threads.get('/root/parent').pending=[];
+  const result=f.tree.release('/root','parent');
+  assert.deepEqual(new Set(result.released.map(item=>item.id)),new Set(ids));
+  assert.equal(f.tree.threads.has('/root/sibling'),true);
+  assert.ok(ids.every(id=>!f.writes.at(-1).some(thread=>thread.id===id)));
+  await f.tree.suspend();
+});
+test('agent_release frees retained capacity only for terminal, packet-free scoped subtrees and preserves artifact references', async () => {
+  const f=fixture({settings:parseSettings({maxActive:1,maxRetained:2})});
+  await f.tree.spawn('/root',reader('target')); await flush(); await f.finish('/root/target');
+  const before=f.tree.get('/root','target');
+  const result=f.tree.release('/root','target');
+  assert.equal(result.capacity,2);
+  assert.deepEqual(result.released[0],{path:'/root/target',id:before.id,artifact:{path:'/root/target',sessionFile:before.sessionFile,cwd:before.cwd}});
+  await f.tree.spawn('/root',reader('target')); await flush();
+  assert.notEqual(f.tree.get('/root','target').id,before.id);
+  await f.tree.suspend();
+});
+test('agent_release permits more than 32 cumulative launches with distinct released paths', async () => {
+  const f=fixture(); const ids=new Set();
+  for(let i=0;i<40;i++) { const path=`cycle-${i}`; await f.tree.spawn('/root',reader(path)); await flush(); await f.finish(`/root/${path}`); const id=f.tree.get('/root',path).id; assert.ok(!ids.has(id)); ids.add(id); f.tree.release('/root',path); }
+  assert.equal(f.tree.list().length,0); assert.equal(ids.size,40);
+});
+test('agent_release rejects paused/unknown states, packet/outbox, live/preparing, scope, and persistence failure atomically', async () => {
+  const f=fixture(); await f.tree.spawn('/root',reader('p')); await flush();
+  await f.tree.spawn('/root/p',reader('child')); await flush();
+  await f.finish('/root/p/child'); await f.finish('/root/p');
+  const parent=f.tree.threads.get('/root/p'), child=f.tree.threads.get('/root/p/child');
+  assert.throws(()=>f.tree.release('/root/p','/root/p/child'),/descendants/);
+  const beforePaths=f.tree.list().map(t=>t.path);
+  parent.state='paused'; assert.throws(()=>f.tree.release('/root','p'),/settled/); assert.deepEqual(f.tree.list().map(t=>t.path),beforePaths); parent.state='completed';
+  for(const kind of ['task','steer','result']) { parent.pending.push({id:`pending-${kind}`,kind,text:'pending'}); assert.throws(()=>f.tree.release('/root','p'),/settled/); parent.pending=[]; }
+  parent.outbox.push({to:'/root',notice:{id:'x',path:parent.path,state:'completed',content:'x'}}); assert.throws(()=>f.tree.release('/root','p'),/settled/); parent.outbox=[];
+  f.tree.live.set(parent.path,{}); assert.throws(()=>f.tree.release('/root','p'),/settled/); f.tree.live.delete(parent.path);
+  f.tree.preparing.set(parent.path,Promise.resolve({})); assert.throws(()=>f.tree.release('/root','p'),/settled/); f.tree.preparing.delete(parent.path);
+  child.state='mystery'; assert.throws(()=>f.tree.release('/root','p'),/settled/); child.state='completed';
+  child.uncertain=true; assert.throws(()=>f.tree.release('/root','p'),/settled/); child.uncertain=false;
+  f.tree.options.persist=()=>{throw new Error('disk full')}; assert.throws(()=>f.tree.release('/root','p'),/disk full/);
+  assert.equal(f.tree.suspended,true); assert.equal(f.tree.threads.has('/root/p'),false);
+  const persisted=f.writes.at(-1); assert.ok(persisted.some(thread=>thread.path==='/root/p'));
 });
 test('uncertain cancellation holds writer ownership until explicit acknowledgment', async () => {
   const f=fixture(); await f.tree.spawn('/root',writer('w')); await flush();

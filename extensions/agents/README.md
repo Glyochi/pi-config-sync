@@ -40,7 +40,7 @@ Supported role fields: `description`, `prompt`, `writer`, `tools`, `model`, `thi
 
 ## Tools
 
-Main has `agent_types`, `agent_spawn`, `agent_status`, `agent_steer`, `agent_stop`, and `agent_output`. Children additionally have `agent_update` and `agent_pause` when their role allows them. Caller identity is bound by the backend, never supplied by a model. Children address only descendants and spawn only immediate children.
+Main has `agent_types`, `agent_spawn`, `agent_status`, `agent_steer`, `agent_stop`, `agent_output`, and `agent_release`. Release is terminal-only: completed/stopped/failed packet-free subtrees can be unregistered, but cannot be resumed afterward; artifacts remain. Children additionally have `agent_update`, `agent_pause`, and (for working coordinators) `agent_release` when their role allows them. Caller identity is bound by the backend, never supplied by a model. Children address only descendants and spawn only immediate children.
 
 Examples are model-tool inputs, not shell commands:
 
@@ -139,6 +139,7 @@ Native/local manual actions use the existing backend directly when ready. A trul
 | `/agents stop <path>` | Cooperatively stop that subtree; keep conversations and worktrees. |
 | `/agents output <path> [offset]` | Page the final answer; full native session path is included. |
 | `/agents reload` | Reload role/limit settings for new launches; never auto-resume interrupted work. |
+| `agent_release({path})` | Unregister an eligible terminal descendant subtree, freeing retained capacity; no resume afterward. Preserves artifacts and delivered messages. |
 | `/agents forget <path>` | Confirm unregistering an inactive subtree; delete neither transcripts nor worktrees. |
 | `/agents acknowledge-stop <path>` | After inspecting processes, explicitly confirm that an uncertain writer is no longer writing. No process is killed by this command. |
 
@@ -203,7 +204,7 @@ Resume the **main** session to retain management. `pi --continue` may select a r
 
 One Pi process owns a tree; local lease files under `<agent-dir>/state/agents/leases/` refuse a second live owner. Root leases with provably dead local PIDs can be reclaimed; interrupted writer-worktree leases require explicit inspection/acknowledgment. Foreign/invalid/uncertain owners fail closed. This is not cross-machine ownership, live takeover, or a service. If ownership/configuration cannot be established, main mutation tools and host-dispatched user shell also fail closed; disabling the tree does not silently disable its safety gate. Resolve the owner/configuration issue, then `/agents reload` to retry. Do not remove a live owner's lease. Foreign/uncertain lease inspection/removal, if required, is an explicit operator action outside the blocked model path.
 
-Stop is cooperative. If shell execution was open when cancelled, keep an uncertain writer hold until the user inspects processes and explicitly acknowledges it. No hard kill or total recovery deadline is promised; eligible provider failures receive the practical-unbounded native retries described above. Never acknowledge just to clear an error. Artifacts stay until explicit removal; `forget` only unregisters inactive threads and does not delete data. If storage persistence fails, execution is suspended rather than continuing without a registry.
+Stop is cooperative. If shell execution was open when cancelled, keep an uncertain writer hold until the user inspects processes and explicitly acknowledges it. No hard kill or total recovery deadline is promised; eligible provider failures receive the practical-unbounded native retries described above. Never acknowledge just to clear an error. Artifacts stay until explicit cleanup. `agent_release` unregisters only a fully settled terminal subtree and preserves artifact files/worktrees/branches/leases and delivered messages; the conversation cannot be resumed afterward. Main owns cleanup after integration, tests, preservation, dependency checks, and inspection; use ordinary non-forced cleanup only when authorized and safe. `forget` remains explicit abandonment for inactive threads. For implementation iterations, preserve handoffs first; retain planner/worker through final review and release eligible conversations. If storage persistence fails, execution is suspended rather than continuing without a registry.
 
 ## Tests
 

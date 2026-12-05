@@ -47,6 +47,14 @@ automatic Scout routing.
   main/worktree and matching HEADs. Revalidate at admission; retained continuation
   preserves repository identity. Worker commands stay finite; no background jobs
   or unprepared shared-service mutation. Main reviews/integrates handoffs.
+- **Release and cleanup.** `agent_release` unregisters only completed/stopped/failed
+  descendant subtrees with no pending packets/outbox, uncertainty, or live/preparing
+  execution; it preserves artifacts and already delivered messages, but released
+  conversations cannot resume. After handoffs are integrated, tests and preservation
+  are complete, and no retained worker or workspace-dependent reader remains, main
+  inspects dirty/untracked/ignored files and performs authorized ordinary non-forced
+  worktree cleanup. If unsafe or unauthorized, report the concrete blocker. Branch
+  deletion is separate; no automatic cleanup or allocator.
 
 ## Interaction
 

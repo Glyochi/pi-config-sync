@@ -85,7 +85,7 @@ export class AgentTree {
 		const path = pathFor(input.path, caller);
 		if (parentOf(path) !== caller || levelOf(path) > MAX_LEVELS) throw new Error("Only immediate children may be launched; maximum depth is 3 total levels (main=1)");
 		if (this.threads.has(path)) throw new Error(`${path} is retained; use agent_steer, not another spawn`);
-		if (this.threads.size >= this.options.settings.maxRetained) throw new Error("Retained-agent limit reached; explicitly forget inactive threads with /agents forget");
+		if (this.threads.size >= this.options.settings.maxRetained) throw new Error("Retained-agent limit reached; release eligible conversations with agent_release");
 		const role = structuredClone(this.options.settings.roles[input.role]);
 		if (!role) throw new Error(`Unknown role: ${input.role}`);
 		if (!input.task?.trim() || input.task.length > 32000) throw new Error("Task must be nonempty and at most 32000 characters; reference files for longer briefs");
@@ -303,6 +303,17 @@ export class AgentTree {
 		t.uncertain = false; if (this.writer === t.path) this.writer = null;
 		this.save(); this.pump();
 	}
+	release(caller: string, value: string): { released: { path: string; id: string; artifact: { path: string; sessionFile: string; cwd: string; branch?: string; base?: string } }[]; capacity: number } {
+		this.assertLive(); this.assertCaller(caller);
+		const t = this.get(caller, value), targets = [...this.threads.values()].filter(v => v.path === t.path || v.path.startsWith(`${t.path}/`));
+		if (targets.some(v => !["completed", "stopped", "failed"].includes(v.state) || this.live.has(v.path) || this.preparing.has(v.path) || v.pending.length || (v.outbox?.length ?? 0) || v.uncertain)) throw new Error("Release requires a fully settled subtree with no pending packets, outbox, live/preparing execution, or uncertainty");
+		const released = targets.map(v => ({ path: v.path, id: v.id }));
+		const artifacts = targets.map(v => ({ path: v.path, sessionFile: v.sessionFile, cwd: v.cwd, ...(v.branch ? { branch: v.branch } : {}), ...(v.base ? { base: v.base } : {}) }));
+		for (const v of targets) this.threads.delete(v.path);
+		this.save();
+		return { released: released.map(item => ({ ...item, artifact: artifacts.find(a => a.path === item.path)! })), capacity: this.options.settings.maxRetained - this.threads.size };
+	}
+
 	forget(value: string): void {
 		const t = this.get(ROOT, value), targets = [...this.threads.values()].filter(v => v.path === t.path || v.path.startsWith(`${t.path}/`));
 		if (targets.some(v => active(v) || ["queued", "waiting"].includes(v.state) || v.uncertain)) throw new Error("Stop the entire subtree and resolve uncertain commands before forgetting it");

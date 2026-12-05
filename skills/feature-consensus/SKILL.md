@@ -182,5 +182,23 @@ permission for one task is not standing permission for future setup.
 
 Main may implement only when the user explicitly authorizes an exception for that
 task and no helper owns the writer slot. Main remains responsible for integration
-and final verification; substantive changes otherwise stay with the worker. This
-skill does not authorize model/settings changes or automatic integration/cleanup.
+and final verification; substantive changes otherwise stay with the worker.
+
+### Retained conversations and workspace lifecycle
+
+- Record findings and artifact versions before releasing superseded terminal
+  reviewers. Retain planner and worker through iterations and final review; once
+  handoffs are preserved, explicitly release eligible conversations.
+- Reuse one explicitly authorized/prepared worktree with its retained worker for
+  the implementation task. Readers do not need additional worktrees.
+- At task end, after integration, tests, and preservation of needed changes and
+  handoffs, main owns cleanup. First ensure no retained worker or inherited-
+  workspace reader depends on a worktree; resolve uncertainty; inspect dirty,
+  untracked, and ignored files. Then perform authorized ordinary, non-forced
+  `git worktree remove` cleanup. If not authorized, obtain authorization; if
+  unsafe or blocked, report the concrete path and blocker. Never force removal.
+- Branch deletion is separate. No implicit allocator, worktree deletion, or
+  single-writer redesign is authorized here.
+
+This skill does not authorize model/settings changes or automatic integration or
+cleanup.

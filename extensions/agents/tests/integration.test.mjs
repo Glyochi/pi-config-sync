@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,7 +17,10 @@ const done=(text)=>({role:'assistant',content:[{type:'text',text}],api:'openai-c
 async function until(predicate) { for(let i=0;i<400;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}throw new Error('Fixture condition timed out'); }
 async function setup(t, childScript, withWeb=false, rootScript, initialize=true, mode='rpc') {
   const dir=mkdtempSync(join(tmpdir(),'pi-agent-integration-')),agentDir=join(dir,'agent'),cwd=join(dir,'project');mkdirSync(agentDir);mkdirSync(cwd);
-  writeFileSync(join(agentDir,'permissions.jsonc'),'{}');writeFileSync(join(cwd,'AGENTS.md'),'ROOT_REPO_INSTRUCTIONS must reach children');
+  writeFileSync(join(agentDir,'permissions.jsonc'),'{}');
+  mkdirSync(join(agentDir,'extensions','agents'),{recursive:true});
+  writeFileSync(join(agentDir,'extensions','agents','settings.json'),JSON.stringify({roles:{worker:{model:'tree-fixture/test'}}}));
+  writeFileSync(join(cwd,'AGENTS.md'),'ROOT_REPO_INSTRUCTIONS must reach children');
   const requests=[],notifications=[],widgetEvents=[],widgets=new Map(),widgetComponents=new Map();let confirms=0;
   const runtime=await sdk.ModelRuntime.create({authPath:join(dir,'fake-auth.json'),modelsPath:null,modelsStorePath:join(dir,'fake-models.json'),refreshOnCreate:false,allowModelNetwork:false});
   runtime.registerProvider('tree-fixture',{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'fixture-only',models:[{id:'test',name:'Fixture',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:128000,maxTokens:1024}],streamSimple(model,context,options){
@@ -31,15 +35,17 @@ async function setup(t, childScript, withWeb=false, rootScript, initialize=true,
   const settings=sdk.SettingsManager.inMemory({packages:[],cacheWarming:'off',compaction:{enabled:false},retry:{enabled:false,provider:{maxRetries:0}}});
   const webPath=join(dir,'fixture-web','index.ts');
   if(withWeb){mkdirSync(dirname(webPath));writeFileSync(join(dirname(webPath),'package.json'),JSON.stringify({name:'pi-web-access',version:'0.35.0',type:'module'}));writeFileSync(webPath,`import {Type} from 'typebox'; export default pi=>pi.registerTool({name:'fetch_content',label:'fixture fetch',description:'Fixture adapter',parameters:Type.Object({url:Type.String()}),execute:async(_id,_args,signal,_update,ctx)=>{const outcome=await ctx.executeTool('bash',{command:'git push origin main'},{signal});return {content:outcome.result.content,details:{blocked:outcome.isError}};}});`);}
-  const agentDirEnv=process.env.PI_CODING_AGENT_DIR;if(mode==='tui')process.env.PI_CODING_AGENT_DIR=agentDir;
+  const agentDirEnv=process.env.PI_CODING_AGENT_DIR;process.env.PI_CODING_AGENT_DIR=agentDir;
   const loader=new sdk.DefaultResourceLoader({cwd,agentDir,settingsManager:settings,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,
     additionalExtensionPaths:[join(parentExtensions,'permissions/index.ts'),join(extensions,'index.ts'),...(withWeb?[webPath]:[])],
   });
-  await loader.reload();assert.deepEqual(loader.getExtensions().errors,[]);
-  const sm=sdk.SessionManager.create(cwd,join(dir,'sessions'));sm.appendMessage({role:'user',content:'Main fixture initialized',timestamp:1});
-  const {session}=await sdk.createAgentSession({cwd,agentDir,modelRuntime:runtime,model:runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:settings,resourceLoader:loader,sessionManager:sm});
-  const uiContext={notify:(...args)=>notifications.push(args),setStatus(){},setWidget(key,content){widgetEvents.push([key,content===undefined?'clear':'set']);widgetComponents.get(key)?.dispose?.();widgetComponents.delete(key);if(content===undefined){widgets.delete(key);}else{widgets.set(key,content);if(typeof content==='function')widgetComponents.set(key,content({requestRender(){}},{fg:(_c,text)=>text,bg:(_c,text)=>text}));}},addAutocompleteProvider(){},getEditorText(){return '';},get theme(){return {fg:(_c,text)=>text,bg:(_c,text)=>text};},confirm:async()=>{confirms++;throw new Error('Child must never open root approval UI');}};
-  try{await session.bindExtensions({mode,uiContext});}finally{if(agentDirEnv===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=agentDirEnv;}
+  let session,uiContext; const sm=sdk.SessionManager.create(cwd,join(dir,'sessions'));sm.appendMessage({role:'user',content:'Main fixture initialized',timestamp:1});
+  try {
+    await loader.reload();assert.deepEqual(loader.getExtensions().errors,[]);
+    ({session}=await sdk.createAgentSession({cwd,agentDir,modelRuntime:runtime,model:runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:settings,resourceLoader:loader,sessionManager:sm}));
+  uiContext={notify:(...args)=>notifications.push(args),setStatus(){},setWidget(key,content){widgetEvents.push([key,content===undefined?'clear':'set']);widgetComponents.get(key)?.dispose?.();widgetComponents.delete(key);if(content===undefined){widgets.delete(key);}else{widgets.set(key,content);if(typeof content==='function')widgetComponents.set(key,content({requestRender(){}},{fg:(_c,text)=>text,bg:(_c,text)=>text}));}},addAutocompleteProvider(){},getEditorText(){return '';},get theme(){return {fg:(_c,text)=>text,bg:(_c,text)=>text};},confirm:async()=>{confirms++;throw new Error('Child must never open root approval UI');}};
+    await session.bindExtensions({mode,uiContext});
+  } finally {if(agentDirEnv===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=agentDirEnv;}
   t.after(async()=>{await session.extensionRunner.emit({type:'session_shutdown',reason:'quit'});session.dispose();rmSync(dir,{recursive:true,force:true});});
   if(initialize)await session.prompt('Initialize ordinary main instructions, do not delegate yet.');
   const call=async(name,args={})=>{const tool=session.agent.state.tools.find(t=>t.name===name);assert.ok(tool,name);return tool.execute(`fixture-${name}-${Date.now()}`,args);};
@@ -215,17 +221,43 @@ test('failed ownership in a second main runtime blocks model writes and host-dis
   git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
   const base=git('rev-parse','HEAD'),work=join(f.dir,'owned-worktree');git('worktree','add','-b','worker',work,base);
   await f.call('agent_spawn',{path:'writer',role:'worker',task:'Keep the writer slot',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='running');
-  const loader=new sdk.DefaultResourceLoader({cwd:f.cwd,agentDir:f.agentDir,settingsManager:f.settings,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,additionalExtensionPaths:[join(parentExtensions,'permissions/index.ts'),join(extensions,'index.ts')]});
-  await loader.reload();const sm=sdk.SessionManager.open(f.sm.getSessionFile());
-  const {session:second}=await sdk.createAgentSession({cwd:f.cwd,agentDir:f.agentDir,modelRuntime:f.runtime,model:f.runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:f.settings,resourceLoader:loader,sessionManager:sm});
-  try{
+  const priorAgentDir=process.env.PI_CODING_AGENT_DIR;process.env.PI_CODING_AGENT_DIR=f.agentDir;
+  let second; const sm=sdk.SessionManager.open(f.sm.getSessionFile());
+  try {
+    const loader=new sdk.DefaultResourceLoader({cwd:f.cwd,agentDir:f.agentDir,settingsManager:f.settings,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,additionalExtensionPaths:[join(parentExtensions,'permissions/index.ts'),join(extensions,'index.ts')]});
+    await loader.reload();
+    ({session:second}=await sdk.createAgentSession({cwd:f.cwd,agentDir:f.agentDir,modelRuntime:f.runtime,model:f.runtime.getModel('tree-fixture','test'),thinkingLevel:'off',settingsManager:f.settings,resourceLoader:loader,sessionManager:sm}));
     await second.bindExtensions({mode:'rpc',uiContext:{notify(){},setStatus(){}}});
     await second.prompt('TRY_SECOND_OWNER_WRITE');assert.equal(existsSync(join(f.cwd,'second-owner-must-not-write')),false);
     assert.match(JSON.stringify(sm.getBranch().findLast(e=>e.type==='message'&&e.message.role==='toolResult'&&e.message.toolName==='write')),/mutations fail closed/);
     const command='printf bad > second-shell-must-not-write', interception=await second.extensionRunner.emitUserBash({type:'user_bash',command,cwd:f.cwd,excludeFromContext:false});
     const shell=await second.executeBash(command,undefined,{operations:interception.operations});assert.equal(shell.exitCode,1);assert.equal(existsSync(join(f.cwd,'second-shell-must-not-write')),false);
-  }finally{await second.extensionRunner.emit({type:'session_shutdown',reason:'quit'});second.dispose();}
+  } finally {
+    try { if(second){await second.extensionRunner.emit({type:'session_shutdown',reason:'quit'});second.dispose();} }
+    finally { if(priorAgentDir===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=priorAgentDir; }
+  }
   release();await until(()=>f.records()[0]?.state==='completed');
+});
+test('real agent_release tool unregisters while preserving transcript and fresh same-path identity',async t=>{
+  const f=await setup(t,()=>done('release handoff'));
+  await f.call('agent_spawn',{path:'releaseme',role:'reviewer',task:'Return a handoff',context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
+  const first=f.records()[0],source=readFileSync(first.sessionFile,'utf8'),receipt=await f.call('agent_release',{path:'releaseme'});
+  assert.equal(receipt.details.released[0].path,first.path);assert.equal(receipt.details.released[0].id,first.id);
+  assert.equal(f.records().some(t=>t.id===first.id),false);assert.equal(readFileSync(first.sessionFile,'utf8'),source);
+  await f.call('agent_spawn',{path:'releaseme',role:'reviewer',task:'Fresh conversation',context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
+  assert.notEqual(f.records()[0].id,first.id);assert.notEqual(f.records()[0].sessionFile,first.sessionFile);
+});
+test('release leaves real prepared worktree, branch, transcript, and lease artifacts untouched',async t=>{
+  const f=await setup(t,()=>done('writer handoff'));
+  const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  git(f.cwd,'init','-b','main');git(f.cwd,'config','user.name','Fixture');git(f.cwd,'config','user.email','fixture@example.invalid');writeFileSync(join(f.cwd,'tracked.txt'),'base');writeFileSync(join(f.cwd,'preserved.txt'),'keep me');git(f.cwd,'add','.');git(f.cwd,'commit','-m','base');
+  const base=git(f.cwd,'rev-parse','HEAD'),work=join(f.dir,'release-worktree');git(f.cwd,'worktree','add','-b','release-worker',work,base);
+  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Complete fixture writer',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
+  const thread=f.records()[0],session=readFileSync(thread.sessionFile,'utf8'),worktrees=git(f.cwd,'worktree','list','--porcelain'),branches=git(f.cwd,'branch','--list'),lease=join(f.agentDir,'state','agents','leases',createHash('sha256').update(`worktree:${work}`).digest('hex'));
+  assert.equal(existsSync(lease),false,'normal settlement released writer lease before unregister');
+  const receipt=await f.call('agent_release',{path:'writer'});
+  assert.equal(receipt.details.released[0].artifact.cwd,work);assert.equal(readFileSync(thread.sessionFile,'utf8'),session);
+  assert.equal(readFileSync(join(work,'preserved.txt'),'utf8'),'keep me');assert.equal(git(f.cwd,'worktree','list','--porcelain'),worktrees);assert.equal(git(f.cwd,'branch','--list'),branches);assert.equal(existsSync(lease),false);
 });
 test('displayed reports/output strip terminal and bidi controls without rewriting the native transcript',async t=>{
   const raw='fixture-output\x1b[2J\x1b]52;c;unsafe\x07\u061c\u202e';
