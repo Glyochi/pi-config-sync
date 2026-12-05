@@ -27,7 +27,7 @@ async function managed(t,script,writer=false,delay=10) {
 test('real native retry holds active writer/lease, queues competing writer, blocks main; then safely releases once with one notice',async t=>{
   let n=0,release;const gate=new Promise(resolve=>release=resolve);
   const f=await managed(t,async(_ctx,_n,options)=>{if(++n===1)return failure();await Promise.race([gate,new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))]);return success();},true,80);
-  await f.launch('writer');await until(()=>f.activity.some(s=>s.startsWith('Retry 1/3')));
+  await f.launch('writer');await until(()=>f.activity.some(s=>s.startsWith(`Retry 1/${Number.MAX_SAFE_INTEGER}`)));
   assert.equal(f.tree.get('/root','writer').state,'running');assert.deepEqual(f.counts(),{runs:1,leases:1,releases:0});
   assert.match(f.tree.mainGate('main-write',true),/Writer ownership/);
   assert.throws(()=>acquireLease(f.agentDir,`worktree:${f.cwd}`),/already owned/);
@@ -39,14 +39,14 @@ test('real native retry holds active writer/lease, queues competing writer, bloc
   const thread=f.tree.get('/root','writer');assert.equal(thread.inputTokens,20);assert.equal(thread.outputTokens,4);
 });
 
-test('real SDK exhaustion is failed once, no task replay/auto restart; only explicit new steering resumes',async t=>{
-  let recover=false;const f=await managed(t,()=>recover?success():failure());await f.launch('failed');
+test('permanent provider rejection is failed once without task replay/auto restart; explicit steering resumes',async t=>{
+  let recover=false;const f=await managed(t,()=>recover?success():{...failure(),errorMessage:'401 Unauthorized'});await f.launch('failed');
   await until(()=>f.tree.get('/root','failed').state==='failed');
-  assert.equal(f.requests.length,4);assert.deepEqual(f.counts(),{runs:1,leases:0,releases:0});assert.equal(f.notices.length,1);assert.equal(f.notices[0].state,'failed');assert.equal(f.consumed.length,1);
-  await flush();assert.equal(f.requests.length,4);
-  const restored=new AgentTree(f.options,f.tree.list());await flush();assert.equal(f.requests.length,4);assert.equal(restored.get('/root','failed').state,'failed');await restored.suspend();
+  assert.equal(f.requests.length,1);assert.deepEqual(f.counts(),{runs:1,leases:0,releases:0});assert.equal(f.notices.length,1);assert.equal(f.notices[0].state,'failed');assert.equal(f.consumed.length,1);
+  await flush();assert.equal(f.requests.length,1);
+  const restored=new AgentTree(f.options,f.tree.list());await flush();assert.equal(f.requests.length,1);assert.equal(restored.get('/root','failed').state,'failed');await restored.suspend();
   recover=true;await f.tree.steer('/root','failed','Inspect the failure and try this follow-up');await until(()=>f.tree.get('/root','failed').state==='completed');
-  assert.equal(f.requests.length,5);assert.equal(f.counts().runs,2);assert.equal(f.consumed.length,2);assert.equal(new Set(f.consumed).size,2);assert.equal(f.notices.length,2);
+  assert.equal(f.requests.length,2);assert.equal(f.counts().runs,2);assert.equal(f.consumed.length,2);assert.equal(new Set(f.consumed).size,2);assert.equal(f.notices.length,2);
 });
 
 test('steering and descendant result accepted during native backoff are each consumed once, final worker notification once',async t=>{
@@ -55,7 +55,7 @@ test('steering and descendant result accepted during native backoff are each con
     const n=(calls.get(path)??0)+1;calls.set(path,n);
     return path==='/root/worker'&&n===1?failure():success();
   },true,80);
-  await f.launch('worker');await until(()=>f.activity.some(s=>s.startsWith('Retry 1/3')));
+  await f.launch('worker');await until(()=>f.activity.some(s=>s.startsWith(`Retry 1/${Number.MAX_SAFE_INTEGER}`)));
   await f.tree.steer('/root','worker','RETRY_STEERING_ONCE');
   await f.tree.spawn('/root/worker',{path:'review',role:'reviewer',task:'Return RETRY_RESULT_ONCE',context:'fresh'});
   await until(()=>f.tree.get('/root','worker/review').state==='completed');
@@ -69,7 +69,7 @@ test('steering and descendant result accepted during native backoff are each con
 });
 
 test('stop during native writer backoff releases safe lease, interrupted retry checkpoint restores paused/uncertain without requests',async t=>{
-  const f=await managed(t,()=>failure(),true,1000);await f.launch('writer');await until(()=>f.activity.some(s=>s.startsWith('Retry 1/3')));
+  const f=await managed(t,()=>failure(),true,1000);await f.launch('writer');await until(()=>f.activity.some(s=>s.startsWith(`Retry 1/${Number.MAX_SAFE_INTEGER}`)));
   const checkpoint=f.tree.list();const restored=new AgentTree(f.options,checkpoint);await flush();
   assert.equal(restored.get('/root','writer').state,'paused');assert.equal(restored.get('/root','writer').uncertain,true);assert.equal(f.requests.length,1);
   assert.match(restored.mainGate('blocked',true),/Writer ownership/);await restored.suspend();
@@ -85,8 +85,8 @@ test('uncertain shell stop during a retried writer keeps the real lease and requ
   await assert.rejects(f.tree.steer('/root','writer','do not auto acknowledge'),/inspect processes/);assert.equal(f.notices.length,1);
 });
 
-for(const kind of ['permanent','exhausted']) test(`terminal ${kind} final active request retains steering and descendant result for explicit resume, without queue-driven replay`,async t=>{
-  const finalAttempt=kind==='permanent'?1:4;
+test('permanent terminal request retains steering and descendant result for explicit resume, without queue-driven replay',async t=>{
+  const finalAttempt=1;
   let attempts=0,release,finalActive=false,recover=false;
   const gate=new Promise(resolve=>release=resolve);
   const f=await managed(t,async(ctx,_n,options)=>{
@@ -98,28 +98,18 @@ for(const kind of ['permanent','exhausted']) test(`terminal ${kind} final active
       finalActive=true;
       await Promise.race([gate,new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))]);
     }
-    return kind==='permanent'?{...failure(),errorMessage:'Provider returned error: 401 Unauthorized'}:failure();
+    return {...failure(),errorMessage:'Provider returned error: 401 Unauthorized'};
   },true);
   await f.launch('worker');await until(()=>finalActive);
-  await f.tree.steer('/root','worker',`FINAL_${kind}_STEERING`);
-  await f.tree.spawn('/root/worker',{path:'review',role:'reviewer',task:`FINAL_${kind}_RESULT`,context:'fresh'});
+  await f.tree.steer('/root','worker','FINAL_TERMINAL_STEERING');
+  await f.tree.spawn('/root/worker',{path:'review',role:'reviewer',task:'FINAL_TERMINAL_RESULT',context:'fresh'});
   await until(()=>f.tree.get('/root','worker/review').state==='completed');await flush();
   const pending=f.tree.get('/root','worker').pending;
   assert.deepEqual(pending.map(p=>p.kind).sort(),['result','steer']);
   const ids=pending.map(p=>p.id).sort();
   assert.equal(attempts,finalAttempt);assert.deepEqual(f.counts(),{runs:2,leases:1,releases:0});
   assert.match(f.tree.mainGate('held-during-final',true),/Writer ownership/);
-  let lateSteering;
-  if(kind==='exhausted') f.onActivity(status=>{
-    // Native auto_retry_end is emitted after agent_end but before queued-message
-    // fallback, while the managed run still accepts external input.
-    if(status.startsWith('Retry stopped:')) lateSteering=f.tree.steer('/root','worker','LATE_TERMINAL_STEERING');
-  });
   release();await until(()=>['failed','completed'].includes(f.tree.get('/root','worker').state));
-  if(kind==='exhausted') {
-    assert.ok(lateSteering,'exercise enqueue after terminal latch, before post-run fallback');await lateSteering;
-    ids.push(f.tree.get('/root','worker').pending.find(p=>p.text==='LATE_TERMINAL_STEERING').id);ids.sort();
-  }
   assert.equal(f.tree.get('/root','worker').state,'failed');assert.equal(attempts,finalAttempt);
   assert.deepEqual(f.tree.get('/root','worker').pending.map(p=>p.id).sort(),ids);
   assert.deepEqual(f.durable().find(thread=>thread.path==='/root/worker').pending.map(p=>p.id).sort(),ids);
@@ -131,8 +121,7 @@ for(const kind of ['permanent','exhausted']) test(`terminal ${kind} final active
   const nativeIds=()=>sdk.SessionManager.open(file).getBranch().filter(e=>e.type==='custom_message'&&e.customType===INPUT).flatMap(e=>e.details.ids);
   const last=sdk.SessionManager.open(file).buildSessionContext().messages.findLast(m=>m.role==='assistant');
   assert.equal(last.stopReason,'error');
-  if(kind==='permanent') assert.equal(last.content.at(-1).text,'Original provider diagnostic (verbatim):\nProvider returned error: 401 Unauthorized');
-  else assert.equal(last.errorMessage,'503 service unavailable');
+  assert.equal(last.content.at(-1).text,'Original provider diagnostic (verbatim):\nProvider returned error: 401 Unauthorized');
   assert.ok(ids.every(id=>!nativeIds().includes(id)),'cleared native queues do not mark durable packets consumed');
   await flush();assert.equal(attempts,finalAttempt);
   recover=true;await f.tree.steer('/root','worker');await until(()=>f.tree.get('/root','worker').state==='completed');

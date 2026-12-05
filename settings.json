@@ -27,6 +27,15 @@
   "compaction": {
     "enabled": false
   },
+  "retry": {
+    "enabled": true,
+    "maxRetries": 9007199254740991,
+    "baseDelayMs": 2000,
+    "maxAgentDelayMs": 60000,
+    "provider": {
+      "maxRetries": 0
+    }
+  },
   "followUpMode": "all",
   "defaultThinkingLevel": "max"
 }
