@@ -22,25 +22,25 @@ test("all toolkit commands, tools, and the extension package share the learn pre
 	assert.ok(info.details.teachingSkillPath.endsWith(join("skills", "learn-teach", "SKILL.md")));
 });
 
-test("prefixed skills are discoverable under matching directories and remain opt-in", async (t) => {
+test("prefixed skills are discoverable with article advertised and interactive skills explicit-only", async (t) => {
 	const f = await load(); t.after(f.close);
 	const loader = new sdk.DefaultResourceLoader({
 		cwd: f.ctx.cwd, agentDir: join(f.ctx.cwd, "agent"),
 		settingsManager: sdk.SettingsManager.inMemory({ packages: [] }),
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-		additionalSkillPaths: ["learn-teach", "learn-visualize"].map((name) => join(agentDir, "skills", name)),
+		additionalSkillPaths: ["learn-explain", "learn-teach", "learn-visualize"].map((name) => join(agentDir, "skills", name)),
 	});
 	await loader.reload();
 	const { skills, diagnostics } = loader.getSkills();
 	assert.deepEqual(diagnostics, []);
-	assert.deepEqual(skills.map((skill) => skill.name).sort(), ["learn-teach", "learn-visualize"]);
+	assert.deepEqual(skills.map((skill) => skill.name).sort(), ["learn-explain", "learn-teach", "learn-visualize"]);
 	for (const skill of skills) {
-		assert.equal(skill.disableModelInvocation, true);
+		assert.equal(Boolean(skill.disableModelInvocation), skill.name !== "learn-explain");
 		assert.equal(basename(dirname(skill.filePath)), skill.name);
 	}
 });
 
-test("the main agent directly owns both prefixed visual tool sets without delegation guidance", async (t) => {
+test("the main agent owns visual tools while skills allow bounded source drafting", async (t) => {
 	const f = await load(); t.after(f.close);
 	for (const kind of ["mermaid", "svg"]) {
 		for (const verb of ["write", "edit", "render"]) {
@@ -49,10 +49,32 @@ test("the main agent directly owns both prefixed visual tool sets without delega
 			assert.doesNotMatch(tool.description, /child|subagent/);
 		}
 	}
-	for (const name of ["learn-teach", "learn-visualize"]) {
+	for (const name of ["learn-explain", "learn-teach", "learn-visualize"]) {
 		const skill = readFileSync(join(agentDir, "skills", name, "SKILL.md"), "utf8");
 		assert.doesNotMatch(skill, /learn\.researcher|maker subagent|subagents_enable|subagent\(/);
+		assert.match(skill, /prefer (?:\*\*)?Mermaid/i);
+		assert.match(skill, /helpers may draft diagram source or illustrative-script text/i);
+		assert.match(skill, /Main (?:retains|owns|reviews)/);
+		assert.match(skill, /writer\/worktree rules/);
+		assert.match(skill, /drafting is not (?:permission to execute scripts|permission to run them|execution authorization)/i);
 	}
+});
+
+test("article instruction contracts preserve progressive prose and avoid interactive lesson setup (not model-compliance tests)", () => {
+	const article = readFileSync(join(agentDir, "skills/learn-explain/SKILL.md"), "utf8");
+	assert.match(article, /one complete, tightly scoped explanation in a single response/i);
+	assert.match(article, /one running example/i);
+	assert.match(article, /one new idea at a time/i);
+	assert.match(article, /Read the actual code before explaining it/);
+	assert.match(article, /real file\/symbol references/);
+	assert.match(article, /without mandatory probes, quizzes/);
+	assert.match(article, /Do not turn implementation, debugging, or review into an article/);
+	assert.match(article, /Do not start quizzes, logging, or progress companions/);
+	assert.match(article, /No `learn_status` call is required for a prose-only article/);
+	const teaching = readFileSync(join(agentDir, "skills/learn-teach/SKILL.md"), "utf8");
+	assert.match(teaching, /do not apply this skill's mandatory phases to that article/);
+	const status = readFileSync(join(root, "index.ts"), "utf8");
+	assert.match(status, /Do not activate that workflow for ordinary coding explanations or learn-explain articles/);
 });
 
 test("historical quiz results retain identical note marker keys after the tool rename", () => {

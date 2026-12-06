@@ -80,15 +80,25 @@ blocking disagreements are surfaced rather than reported as consensus. This is
 instruction-driven and uses the existing helper extension; it adds no workflow
 automation or scheduler.
 
-`grill-me` and `vis-map` remain advertised. `map`, `learn-teach`, and
-`learn-visualize` are explicit-only. There are no active prompt templates from the
-removed upstream subagent package. The generic local helpers are separate from
-teaching; no teaching-specific agents or delegated learning controls are added.
+`grill-me`, `vis-map`, and `learn-explain` are advertised. `map`, `learn-teach`,
+and `learn-visualize` remain explicit-only. There are no active prompt templates
+from the removed upstream subagent package.
+
+Run `/skill:learn-explain <concept or code reference>` for one focused, flowing
+article: each idea builds on the last through a running example, with inspected
+source references for code. It can also be selected for requests primarily about
+understanding—not implementation, debugging, or review with incidental explanation.
+No mandatory probes, quizzes, plan approval, or pause loops; no automatic notes or
+progress companion. Automatic selection and article quality are instruction-driven,
+not guaranteed by discovery tests.
 
 Run `/skill:learn-teach <topic>` for the retained foundation-first probe/plan/teach
-pedagogy. The main agent now does research and managed Mermaid/SVG render–inspect–
-publish work directly. Full quizzes, linked-note logging, TOC, progress roadmap,
-revision checks, and rendered visuals remain. See `extensions/learn/README.md`.
+pedagogy. Full quizzes, linked-note logging, TOC, progress roadmap, revision checks,
+and rendered visuals remain. Across learning skills, prefer Mermaid; helpers may
+optionally draft diagram source or illustrative scripts. Main retains teaching,
+learning controls, script review/execution decisions, and managed render–inspect–
+publish work. No teaching-specific roles, delegated learning controls, or helper
+permission changes are added. See `extensions/learn/README.md`.
 
 `/learn-log <existing-note.md>` mirrors/backfills the linked conversation branch;
 it does not infer lesson-only spans. `/learn-unlog` stops it. Use native separate

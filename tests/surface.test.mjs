@@ -65,7 +65,7 @@ test('fresh and reloaded resource surfaces retain the normal main agent and cons
     assert.equal(loader.getPrompts().prompts.length, 0);
     const { skills, diagnostics } = loader.getSkills();
     assert.deepEqual(diagnostics, []);
-    assert.deepEqual(skills.map(s => s.name).sort(), ['feature-consensus', 'grill-me', 'learn-teach', 'learn-visualize', 'map', 'vis-map']);
+    assert.deepEqual(skills.map(s => s.name).sort(), ['feature-consensus', 'grill-me', 'learn-explain', 'learn-teach', 'learn-visualize', 'map', 'vis-map']);
     for (const skill of skills) assert.equal(skill.disableModelInvocation, ['map', 'learn-teach', 'learn-visualize'].includes(skill.name), skill.name);
     for (const e of loaded.extensions) assert.ok(!e.path.includes('/retired/'), e.path);
   }

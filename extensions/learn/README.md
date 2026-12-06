@@ -10,19 +10,32 @@ before redistributing these adaptations.
 
 ## One agent, explicit teaching
 
-Use `/skill:learn-teach <topic and goal>` or explicitly request a structured lesson.
+Use `/skill:learn-explain <concept or code reference>` for a lightweight, flowing
+article with one running example and progressively connected ideas. It is also
+advertised for requests whose primary goal is understanding a concept or codebase;
+implementation, debugging, and review with incidental explanation stay ordinary
+coding work. No mandatory probing, quizzes, approval, pause loops, or progress
+setup. Code explanations use inspected sources, not guessed behavior. This is
+instruction-driven guidance, not a guarantee of model routing or article quality.
+
+Use `/skill:learn-teach <topic and goal>` or explicitly request a structured interactive lesson.
 The foundation-first probe → plan → teach methodology is retained. Normal coding
 explanations are not lessons and must not trigger graded quizzes.
 
-The same main agent now researches and authors/renders/inspects diagrams directly.
-There are no researcher or maker agents and no dependency on pi-subagents. The six
-managed visual tools are registered alongside quiz, status, and checkpoint tools;
-they are for explicitly requested lesson visuals or standalone visualizations.
+All learning skills prefer Mermaid when adequate. Optional generic helpers may
+draft diagram source or illustrative-script text, not teach or invoke learning
+controls. Main retains pedagogy, interaction, tool calls, source/script review,
+execution decisions, and rendering/inspection/publication. Read-only source-text
+handoffs need no worktree; existing writer/worktree and approval rules still apply.
+There are no teaching-specific roles, permission changes, or pi-subagents dependency.
+The six managed visual tools remain alongside quiz, status, and checkpoint tools;
+use them for requested learning visuals or standalone visualizations. Native fenced
+Mermaid needs no publication; never claim source-only output was visually verified.
 
 | Surface | Names |
 | --- | --- |
 | Commands | `/learn-doctor`, `/learn-log`, `/learn-unlog` |
-| Skills | `/skill:learn-teach`, `/skill:learn-visualize` (both explicit-only) |
+| Skills | `/skill:learn-explain` (advertised); `/skill:learn-teach`, `/skill:learn-visualize` (explicit-only) |
 | Main tools | `learn_status`, `learn_quiz`, `learn_checkpoint` |
 | Direct visual tools | `learn_write_mermaid`, `learn_edit_mermaid`, `learn_render_mermaid`, and matching `learn_*_svg` tools |
 
@@ -81,7 +94,11 @@ The skill retains the detailed checkpoint contract and teaching process.
 
 ## Direct visuals
 
-Read `skills/learn-visualize/SKILL.md`. Use `learn_status.outputDirectory`, normally
+Read `../../skills/learn-visualize/SKILL.md`. Prefer Mermaid; use SVG or scripts
+only when the concept calls for geometry, plots, or computation Mermaid cannot
+express adequately. Review illustrative scripts for correctness, dependencies,
+side effects, and permissions before execution; drafting alone authorizes no run.
+Use `learn_status.outputDirectory`, normally
 `<linked-note-directory>/viz` or `<cwd>/viz`. Author in a managed temporary source,
 render a preview, **look at the PNG**, correct it, then publish with `save_as` and
 `output_dir`. Inspect the published PNG before claiming verification. A renderer

@@ -55,7 +55,7 @@ export default function learn(pi: ExtensionAPI): void {
 		name: "learn_status", label: "Learn status",
 		description: "Inspect the opt-in learning toolkit before a requested lesson: linked Obsidian note, companion progress note, roadmap and progressRevision for learn_checkpoint, absolute image output directory, and renderer availability. Does not start a lesson or write files.",
 		promptSnippet: "Inspect setup and the teaching skill path for an explicitly requested lesson.",
-		promptGuidelines: ["If the user explicitly asks for a structured lesson, call learn_status and read teachingSkillPath before teaching. Do not activate the lesson workflow for ordinary coding explanations. /skill:learn-teach is the direct user shortcut."],
+		promptGuidelines: ["If the user explicitly asks for a structured interactive lesson, call learn_status and read teachingSkillPath before teaching. Do not activate that workflow for ordinary coding explanations or learn-explain articles; learn-explain has no mandatory probes, quizzes, or plan approval. /skill:learn-teach is the interactive lesson shortcut; /skill:learn-explain is the lightweight article shortcut."],
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		parameters: Type.Object({}),
 		async execute(_id, _params, _signal, _onUpdate, ctx) {

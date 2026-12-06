@@ -1,17 +1,20 @@
 ---
 name: learn-visualize
-description: "Directly author, render, and visually verify a Mermaid/SVG illustration for an explicitly requested lesson or standalone visual, then embed the PNG in Obsidian."
+description: "Create a Mermaid-first illustration for requested learning or a standalone visual, optionally using helper source drafts; main renders, visually verifies, and publishes the PNG."
 disable-model-invocation: true
 ---
 
 # Visualize
 
-Create one useful picture yourself with the managed visual tools. There are no maker agents. A visual earns its place when it shows structure, relationships, shape, direction, or geometry better than prose. Do not create decorative diagrams that merely repeat a sentence.
+Create one useful picture with the managed visual tools. A visual earns its place when it shows structure, relationships, shape, direction, or geometry better than prose. Do not create decorative diagrams that merely repeat a sentence.
+
+Optional helpers may draft diagram source or illustrative-script text from a bounded artifact brief. Prefer read-only helpers returning source text; do not create worktrees just for drafting. This does not delegate teaching, learner interaction, learning controls, or tool use. Main reviews source correctness and any script's dependencies, side effects, and execution permissions before running it; drafting is not execution authorization. Main owns managed tool calls, rendering, visual inspection, and publication. Respect existing roles, writer/worktree rules, and approvals. Draft directly if helpers are unavailable or disproportionate; never bypass restrictions.
 
 ## Choose the representation
 
-- **Mermaid:** dependency graphs, flowcharts, sequence/state/ER/class diagrams, trees, mindmaps, and timelines.
-- **SVG:** precise spatial/geometric placement, number lines, vectors, plots, and physical arrangements.
+Prefer **Mermaid** whenever it expresses the idea clearly: dependency graphs, flowcharts, sequence/state/ER/class diagrams, trees, mindmaps, and timelines. Use **SVG** only when precise spatial/geometric placement, number lines, vectors, plots, or physical arrangements make Mermaid unsuitable. Illustrative scripts are optional for demonstrations that need computation; review them before execution, and never treat script output as a substitute for inspecting a published visual.
+
+A native fenced Mermaid diagram may be used without PNG publication when that is sufficient for the explanation. Clearly distinguish source-only output from a rendered, visually inspected image; never claim verification without inspection.
 
 Call `learn_status` first. Use its absolute `outputDirectory` for publication: `<linked-note-directory>/viz`, or `<cwd>/viz` without a linked note. Only assume Obsidian can see an output when it is inside the mounted vault. Do not create or link notes silently.
 
