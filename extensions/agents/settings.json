@@ -3,7 +3,8 @@
   "maxRetained": 32,
   "roles": {
     "worker": {
-      "model": "openai-codex/gpt-6-luna"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash",
+      "thinking": "high"
     }
   }
 }
