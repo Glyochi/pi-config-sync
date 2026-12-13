@@ -1,6 +1,6 @@
 {
-  "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6-luna",
+  "defaultProvider": "openrouter",
+  "defaultModel": "openai/gpt-6-luna",
   "packages": [
     "npm:pi-config-sync@0.3.0",
     "npm:pi-web-access@0.35.0",
@@ -13,9 +13,11 @@
   "externalEditor": "nvim",
   "hideThinkingBlock": true,
   "enabledModels": [
-    "openai-codex/gpt-6-astra",
-    "openai-codex/gpt-6.1-sol",
-    "openai-codex/gpt-6-luna"
+    "openrouter/z-ai/glm-5.3-flash",
+    "openrouter/deepseek/deepseek-v4.1-flash",
+    "openrouter/anthropic/claude-opus-5.5",
+    "openrouter/openai/gpt-6-luna",
+    "openrouter/moonshotai/kimi-k3.1-pro"
   ],
   "showCacheMissNotices": true,
   "modelThinkingLevels": {
@@ -37,5 +39,5 @@
     }
   },
   "followUpMode": "all",
-  "defaultThinkingLevel": "max"
+  "defaultThinkingLevel": "medium"
 }
