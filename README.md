@@ -11,11 +11,11 @@ managed helper work.
 - `pi-config-sync@0.3.0`: automatic config sync and `/gitsync`.
 - `pi-web-access@0.35.0`: all existing web features/defaults unchanged.
 - `pi-undo-redo@0.1.3`: conversation/file recovery, snapshots and dirty guards.
-- `@juicesharp/rpiv-ask-user-question@2.12.0`: one preference questionnaire.
+- `extensions/questionnaire/`: standalone preference/quiz toolkit derived from the local rpiv fork and learning quiz, with one shared session shell and display-only inline math across both adapters.
 - `pi-nvim@0.2.5`: unchanged socket/editor integration.
 
 Personal entry points: `agents/`, `permissions/`, `chatbox-status/`, `usage-footer/`,
-`learn/`, `abort.ts`, and `pin-packages.ts`. `shared/` is support code, not another extension.
+`learn/`, `questionnaire/`, `abort.ts`, and `pin-packages.ts`. `shared/` is support code, not another extension.
 The helper implementation is local; neither upstream subagent package is loaded.
 
 ## Behavior
@@ -54,7 +54,13 @@ The helper implementation is local; neither upstream subagent package is loaded.
 ## Retained helper agents
 
 `extensions/agents/` provides asynchronous research/review/planning readers and
-prepared-worktree implementation helpers, with one writer across the tree.
+shared-checkout implementation helpers, with one writer across the tree. Workers
+use main's current directory directly, preserve unrelated edits, and require no
+`cwd`/`base`, clean commit, Git repository, or worktree. Main reviews their changes
+after the writer slot is free. New helper transcripts live outside native session
+discovery; delivered-terminal registry records are automatically unregistered
+strictly after 24 hours at lifecycle boundaries, without deleting transcripts or
+checkout changes.
 Main may end a response as `PENDING` when only healthy helper results remain;
 normal result delivery resumes it without a user `continue` (restarted/paused
 helpers and aborted main turns still need explicit input). Known files are read
@@ -66,7 +72,7 @@ latency, or automatic routing. Start maintenance with its [behavior contract](ex
 Use `/agents tree`, `/agents help [command]` or `/agents spawn [role]`.
 The task form toggles Fresh/Fork with Tab without losing the draft. Role settings
 live in `extensions/agents/settings.json`; the [operating reference](extensions/agents/README.md)
-covers commands, limits, policy, workspaces and recovery.
+covers commands, limits, policy, shared-checkout coordination and recovery.
 
 ## Skills and teaching
 
@@ -128,8 +134,8 @@ The suite covers captured before-policy decisions, actual SDK-loaded hooks and
 resources, reload discovery, absence of removed tools/commands, explicit skills,
 questionnaire/timing behavior, passive Codex quota headers/stream events without
 additional auth or network calls, logging/progress integrity, direct visual tools,
-and the constrained helper lifecycle, native persistence, policy, workspace,
-writer-ownership, and viewer contracts.
+and the constrained helper lifecycle, isolated native persistence, policy,
+shared-checkout writer-ownership, cleanup boundaries, and viewer contracts.
 Use the render-enabled run for real SVG/Mermaid rendering. The setup repository's
 existing installer/launcher and Neovim checks remain separate.
 

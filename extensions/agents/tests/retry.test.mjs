@@ -283,7 +283,7 @@ test('root SDK retry setting applies to native summary generation after four tra
 
 test('root and child retry settings are practical-unbounded, 2s / 60s, with provider retries zero',()=>{
   const root=JSON.parse(readFileSync(new URL('../../../settings.json',import.meta.url),'utf8'));
-  assert.equal(root.defaultProvider,'openai-codex');
+  assert.equal(root.defaultProvider,'openrouter');
   const settings=sdk.SettingsManager.inMemory({packages:[],retry:root.retry});const retry=settings.getRetrySettings();
   assert.equal(retry.enabled,true);assert.equal(retry.maxRetries,Number.MAX_SAFE_INTEGER);assert.equal(retry.baseDelayMs,2000);assert.equal(retry.maxAgentDelayMs,60000);assert.equal(settings.getProviderRetrySettings().maxRetries??0,0);
   const runtime=readFileSync(new URL('../runtime.ts',import.meta.url),'utf8');

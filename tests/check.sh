@@ -14,4 +14,5 @@ node --experimental-strip-types --test \
 	"$ROOT"/extensions/usage-footer/tests/*.test.mjs \
 	"$ROOT"/extensions/shared/tests/*.test.ts \
 	"$ROOT"/extensions/agents/tests/*.test.mjs \
-	"$ROOT"/extensions/learn/tests/*.test.mjs
+	"$ROOT"/extensions/learn/tests/*.test.mjs \
+	"$ROOT"/extensions/questionnaire/tests/*.test.mjs

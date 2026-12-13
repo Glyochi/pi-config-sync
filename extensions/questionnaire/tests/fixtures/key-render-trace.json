@@ -1,0 +1,116 @@
+{
+  "single": {
+    "renders": [
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n> 1. One\n  2. Two\n\n  I don't know\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Enter answer • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n  1. One\n> 2. Two\n\n  I don't know\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Enter answer • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n   1. One\n ✓ 2. Two\n\n ✓ Correct!\n\n Two is divisible by two.\n\n Enter/Esc to continue\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n   1. One\n ✓ 2. Two\n\n ✓ Correct!\n\n Two is divisible by two.\n\n Enter/Esc to continue\n────────────────────────────────────────────────────────────────────────────────────────────────────\n"
+    ],
+    "updates": [
+      {
+        "status": "pending",
+        "question": "Which number is even?",
+        "options": [
+          {
+            "index": 1,
+            "label": "One"
+          },
+          {
+            "index": 2,
+            "label": "Two"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "status": "answered",
+      "question": "Which number is even?",
+      "mode": "single-select",
+      "answers": [
+        {
+          "label": "Two",
+          "value": "two",
+          "index": 2
+        }
+      ],
+      "correctIndices": [
+        2
+      ],
+      "options": [
+        {
+          "index": 1,
+          "label": "One"
+        },
+        {
+          "index": 2,
+          "label": "Two"
+        }
+      ],
+      "correct": true,
+      "dontKnow": false,
+      "explanation": "Two is divisible by two."
+    }
+  },
+  "multi": {
+    "renders": [
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n> [ ] 1. One\n  [ ] 2. Two\n\n  [ ] I don't know\n  ○ Submit\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n Select at least one answer before submitting.\n ↑↓ navigate • Space toggle • Enter submit • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n> [x] 1. One\n  [ ] 2. Two\n\n  [ ] I don't know\n  ✓ Submit (1 selected)\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Space toggle • Enter submit • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n  [x] 1. One\n> [ ] 2. Two\n\n  [ ] I don't know\n  ✓ Submit (1 selected)\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Space toggle • Enter submit • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n  [x] 1. One\n> [x] 2. Two\n\n  [ ] I don't know\n  ✓ Submit (2 selected)\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Space toggle • Enter submit • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n  [x] 1. One\n  [x] 2. Two\n\n> [ ] I don't know\n  ✓ Submit (2 selected)\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Space toggle • Enter submit • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n  [x] 1. One\n  [x] 2. Two\n\n  [ ] I don't know\n> ✓ Submit (2 selected)\n\n Note (optional):\n────────────────────────────────────────────────────────────────────────────────────────────────────\n\u001b[7m \u001b[0m                                                                                                   \n────────────────────────────────────────────────────────────────────────────────────────────────────\n\n ↑↓ navigate • Space toggle • Enter submit • Tab note • Esc cancel\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n ✓ 1. One\n ✓ 2. Two\n\n ✓ Correct!\n\n Two is divisible by two.\n\n Enter/Esc to continue\n────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+      " Ctrl+] hide/show • PgUp/PgDn scroll\n────────────────────────────────────────────────────────────────────────────────────────────────────\n Which number is even?\n\n ✓ 1. One\n ✓ 2. Two\n\n ✓ Correct!\n\n Two is divisible by two.\n\n Enter/Esc to continue\n────────────────────────────────────────────────────────────────────────────────────────────────────\n"
+    ],
+    "updates": [
+      {
+        "status": "pending",
+        "question": "Which number is even?",
+        "options": [
+          {
+            "index": 1,
+            "label": "One"
+          },
+          {
+            "index": 2,
+            "label": "Two"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "status": "answered",
+      "question": "Which number is even?",
+      "mode": "multi-select",
+      "answers": [
+        {
+          "label": "One",
+          "value": "one",
+          "index": 1
+        },
+        {
+          "label": "Two",
+          "value": "two",
+          "index": 2
+        }
+      ],
+      "correctIndices": [
+        1,
+        2
+      ],
+      "options": [
+        {
+          "index": 1,
+          "label": "One"
+        },
+        {
+          "index": 2,
+          "label": "Two"
+        }
+      ],
+      "correct": true,
+      "dontKnow": false,
+      "explanation": "Two is divisible by two."
+    }
+  }
+}

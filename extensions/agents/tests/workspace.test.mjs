@@ -1,46 +1,57 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
-import { acquireLease, clearAcknowledgedLease, safeWritePath, validateWorkspace } from '../workspace.ts';
-const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-export function repository(t) {
-  const dir=mkdtempSync(join(tmpdir(),'pi-agents-git-')), main=join(dir,'main'), work=join(dir,'work'); mkdirSync(main);
-  git(main,'init','-b','main'); git(main,'config','user.name','Fixture'); git(main,'config','user.email','fixture@example.invalid');
-  writeFileSync(join(main,'file.txt'),'base\n'); git(main,'add','.'); git(main,'commit','-m','base');
-  const base=git(main,'rev-parse','HEAD'); git(main,'worktree','add','-b','worker',work,base);
-  t.after(()=>rmSync(dir,{recursive:true,force:true})); return {dir,main,work,base,git};
+import { acquireLease, safeWritePath } from '../workspace.ts';
+
+function fixture(t) {
+  const dir=mkdtempSync(join(tmpdir(),'pi-agents-workspace-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  return {dir};
 }
-test('writer contract accepts a registered separate clean-base worktree and never prepares one', async t => {
-  const f=repository(t), ws=await validateWorkspace(f.main,f.work,f.base);
-  assert.equal(ws.cwd,f.work); assert.equal(ws.branch,'refs/heads/worker');
-  await assert.rejects(validateWorkspace(f.main,f.main,f.base),/separate worktree/);
-  await assert.rejects(validateWorkspace(f.main,f.work,'HEAD'),/full base/);
-  await assert.rejects(validateWorkspace(f.main,'relative',f.base),/absolute/);
-  writeFileSync(join(f.main,'dirty'),'user work'); await assert.rejects(validateWorkspace(f.main,f.work,f.base),/Main checkout is dirty/);
-  assert.equal(git(f.main,'status','--porcelain'),'?? dirty');
-});
-test('new dirty writers fail; explicit retained continuation can preserve its existing edits', async t => {
-  const f=repository(t); writeFileSync(join(f.work,'file.txt'),'partial implementation\n');
-  await assert.rejects(validateWorkspace(f.main,f.work,f.base),/start clean/);
-  await validateWorkspace(f.main,f.work,f.base,true);
-  assert.equal(git(f.work,'diff','--stat').includes('file.txt'),true);
-});
-test('a different repository or stale clean base is rejected', async t => {
-  const f=repository(t), other=join(f.dir,'other'); mkdirSync(other); git(other,'init','-b','main');
-  await assert.rejects(validateWorkspace(other,f.work,f.base),/main repository/);
-  writeFileSync(join(f.main,'new'),'change'); git(f.main,'add','.'); git(f.main,'commit','-m','new base');
-  await assert.rejects(validateWorkspace(f.main,f.work,f.base),/stale-base/);
-});
 test('path guard rejects traversal and symlink escapes, preserving normal nested writes', t => {
-  const f=repository(t); assert.equal(safeWritePath(f.work,'nested/new.txt'),true); assert.equal(safeWritePath(f.work,'../escape'),false);
-  symlinkSync(f.main,join(f.work,'link'),'dir'); assert.equal(safeWritePath(f.work,'link/file.txt'),false);
+  const f=fixture(t), main=join(f.dir,'main'), outside=join(f.dir,'outside');mkdirSync(main);mkdirSync(outside);
+  assert.equal(safeWritePath(main,'nested/new.txt'),true);assert.equal(safeWritePath(main,'../escape'),false);
+  symlinkSync(outside,join(main,'link'),'dir');assert.equal(safeWritePath(main,'link/file.txt'),false);
 });
-test('local lease refuses a second live owner; only explicit acknowledgment clears a retained hold', t => {
-  const f=repository(t), release=acquireLease(f.dir,'root:test');
-  assert.throws(()=>acquireLease(f.dir,'root:test'),/already owned/); release();
-  const release2=acquireLease(f.dir,'root:test'); clearAcknowledgedLease(f.dir,'root:test'); release2();
-  acquireLease(f.dir,'root:test')();
+test('root lease scopes conflicts to one manager and releases normally', t => {
+  const f=fixture(t), release=acquireLease(f.dir,'root:first');
+  const other=acquireLease(f.dir,'root:second');
+  assert.throws(()=>acquireLease(f.dir,'root:first'),/already owned/);
+  other();release();acquireLease(f.dir,'root:first')();
+});
+test('provably dead root owner is reclaimed without touching unrelated live roots', t => {
+  const f=fixture(t), key='root:dead', hash=createHash('sha256').update(key).digest('hex');
+  const dir=join(f.dir,'state','agents','leases',hash);mkdirSync(dir,{recursive:true});
+  writeFileSync(join(dir,'owner.json'),JSON.stringify({pid:999999,host:hostname(),token:'dead'}));
+  const release=acquireLease(f.dir,key);assert.throws(()=>acquireLease(f.dir,key),/already owned/);release();
+});
+
+test('concurrent stale reclaimers cannot delete a newly acquired live lease',async t=>{
+  const f=fixture(t),key='root:race',hash=createHash('sha256').update(key).digest('hex');
+  const dir=join(f.dir,'state','agents','leases',hash),ownerPath=join(dir,'owner.json');mkdirSync(dir,{recursive:true});
+  writeFileSync(ownerPath,JSON.stringify({pid:999999,host:hostname(),token:'dead'}));
+  const moduleUrl=new URL('../workspace.ts',import.meta.url).href,ready=new Int32Array(new SharedArrayBuffer(4));
+  const source=`const {parentPort,workerData}=require('node:worker_threads');
+    const {readFileSync}=require('node:fs');
+    (async()=>{const {acquireLease}=await import(workerData.moduleUrl);try {
+      const release=acquireLease(workerData.agentDir,workerData.key,{beforeReclaim(){
+        Atomics.add(workerData.ready,0,1);while(Atomics.load(workerData.ready,0)<2)Atomics.wait(workerData.ready,0,1,100);
+      }});
+      const owner=JSON.parse(readFileSync(workerData.ownerPath,'utf8'));parentPort.postMessage({ok:true,token:owner.token});
+      setTimeout(()=>{release();parentPort.postMessage({released:true});},250);
+    } catch(error){parentPort.postMessage({ok:false,error:String(error)});}})();`;
+  const run=()=>new Promise((resolve,reject)=>{
+    const worker=new Worker(source,{eval:true,workerData:{moduleUrl,agentDir:f.dir,key,ownerPath,ready}}),messages=[];
+    worker.on('message',message=>{messages.push(message);if(messages.length===1)resolve({worker,result:message});});worker.on('error',reject);
+  });
+  const [first,second]=await Promise.all([run(),run()]),results=[first.result,second.result];
+  assert.equal(results.filter(result=>result.ok).length,1,JSON.stringify(results));
+  const winner=results.find(result=>result.ok),owner=JSON.parse(readFileSync(ownerPath,'utf8'));assert.equal(owner.token,winner.token);
+  assert.throws(()=>acquireLease(f.dir,key),/already owned/);
+  await new Promise(resolve=>setTimeout(resolve,350));acquireLease(f.dir,key)();
+  await Promise.all([first.worker.terminate(),second.worker.terminate()]);
 });

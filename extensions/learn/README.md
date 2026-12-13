@@ -26,7 +26,7 @@ All learning skills prefer Mermaid when adequate. Optional generic helpers may
 draft diagram source or illustrative-script text, not teach or invoke learning
 controls. Main retains pedagogy, interaction, tool calls, source/script review,
 execution decisions, and rendering/inspection/publication. Read-only source-text
-handoffs need no worktree; existing writer/worktree and approval rules still apply.
+handoffs need no writer slot; existing shared-checkout writer and approval rules still apply.
 There are no teaching-specific roles, permission changes, or pi-subagents dependency.
 The six managed visual tools remain alongside quiz, status, and checkpoint tools;
 use them for requested learning visuals or standalone visualizations. Native fenced
@@ -39,11 +39,13 @@ Mermaid needs no publication; never claim source-only output was visually verifi
 | Main tools | `learn_status`, `learn_quiz`, `learn_checkpoint` |
 | Direct visual tools | `learn_write_mermaid`, `learn_edit_mermaid`, `learn_render_mermaid`, and matching `learn_*_svg` tools |
 
-The existing rpiv `ask_user_question` is the single preference/decision tool.
-`learn_quiz` grades known-answer questions only. Native sequential execution keeps
-mixed question/quiz batches serialized; there is no private cross-extension mutex.
-The quiz supports shuffled value-based answers, an uncertainty choice, optional
-notes, scrolling, and Ctrl+] collapse. It never reveals answers on cancellation.
+The standalone `questionnaire` extension owns both `ask_user_question` for
+preferences/decisions and `learn_quiz` for graded known-answer questions. Native
+sequential execution keeps mixed question/quiz batches serialized; there is no
+private cross-extension mutex. The quiz supports shuffled value-based answers, an
+uncertainty choice, optional notes, scrolling, Ctrl+] collapse, and display-only
+inline math. It never reveals answers on cancellation. The learning logger continues
+to consume the same raw result shapes and tool names.
 
 ## Notes and logging
 

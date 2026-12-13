@@ -2,14 +2,14 @@ import { active, cleanText, parentOf, pathFor, ROOT, type Role, type Thread } fr
 
 export const COMMANDS = [
 	{ name: "tree", usage: "tree [agent]", description: "Browse retained conversations, inspect transcripts, or start a new helper." },
-	{ name: "spawn", usage: "spawn [role] [--name name] [--fork] [--cwd path --base SHA] -- task", description: "Create an independent helper. Omit the task for a guided existing/new chooser." },
+	{ name: "spawn", usage: "spawn [role] [--name name] [--fork] -- task", description: "Create an independent helper. Omit the task for a guided existing/new chooser." },
 	{ name: "send", usage: "send [agent] [message]", description: "Send direction to a live helper or follow up with an inactive conversation." },
 	{ name: "resume", usage: "resume [agent]", description: "Resume already accepted pending input; adds no new message. Empty inbox? Use send." },
-	{ name: "stop", usage: "stop [agent]", description: "Cooperatively stop a subtree, preserving conversations and worktrees." },
+	{ name: "stop", usage: "stop [agent]", description: "Cooperatively stop a subtree, preserving conversations and checkout changes." },
 	{ name: "status", usage: "status [agent]", description: "Show state, role, model, workspace and pending-input details; omit agent for all." },
 	{ name: "output", usage: "output [agent] [offset]", description: "Read the last answer and transcript path, in character pages." },
 	{ name: "reload", usage: "reload", description: "Reload role/limit settings for new launches; this does not reload extension code." },
-	{ name: "forget", usage: "forget [agent]", description: "Confirm unregistering an inactive subtree. No session/worktree files are deleted." },
+	{ name: "forget", usage: "forget [agent]", description: "Confirm unregistering an inactive subtree. No sessions or checkout/legacy artifacts are deleted." },
 	{ name: "acknowledge-stop", usage: "acknowledge-stop [agent]", description: "After process inspection, explicitly release an uncertain stopped-writer hold." },
 	{ name: "help", usage: "help [command]", description: "Show command descriptions, usage, examples and role templates." },
 ] as const;
@@ -26,10 +26,10 @@ export function stateLabel(t: Thread): string {
 export function subtree(threads: readonly Thread[], t: Thread): Thread[] { return threads.filter(v => v.path === t.path || v.path.startsWith(`${t.path}/`)); }
 export function eligible(verb: string, t: Thread, threads: readonly Thread[]): boolean {
 	if (["tree", "status", "output"].includes(verb)) return true;
-	if (verb === "send") return !t.uncertain;
-	if (verb === "resume") return !active(t) && t.state !== "queued" && t.pending.length > 0 && !t.uncertain;
+	if (verb === "send") return !t.uncertain && t.workspaceKind !== "legacy-worktree";
+	if (verb === "resume") return !active(t) && t.state !== "queued" && t.pending.length > 0 && !t.uncertain && t.workspaceKind !== "legacy-worktree";
 	if (verb === "stop") return subtree(threads, t).some(busy);
-	if (verb === "forget") return subtree(threads, t).every(v => !busy(v) && !v.uncertain);
+	if (verb === "forget") return subtree(threads, t).every(v => !busy(v) && (!v.uncertain || v.workspaceKind === "legacy-worktree"));
 	return verb === "acknowledge-stop" && !active(t) && t.uncertain;
 }
 export function threadDescription(t: Thread): string { return `${t.role.name}${t.role.writer ? " · WRITER" : " · read-only"} · ${oneLine(t.task || t.status)}`; }
@@ -37,7 +37,7 @@ export function helpText(target: string | undefined, roles: readonly Role[]): st
 	const command = COMMANDS.find(c => c.name === target);
 	if (target && !command) return `Unknown command: ${oneLine(target)}\n${helpText(undefined, roles)}`;
 	if (command && target !== "help") {
-		const extra = command.name === "spawn" ? "\nExamples:\n/agents spawn researcher -- Investigate the retry API\n/agents spawn reviewer --name auth-review -- Inspect src/auth\n/agents spawn worker --cwd \"/absolute/prepared worktree\" --base FULL_SHA -- Implement the approved change\nFresh is the default; --fork inherits chat history. In the guided task form, Tab toggles Fresh/Fork without losing the draft; Ctrl+G opens the configured external editor by default. Existing conversations are never overwritten. Writers still need explicit clean-base worktrees. Web startup may be REQUESTED via main, not yet started."
+		const extra = command.name === "spawn" ? "\nExamples:\n/agents spawn researcher -- Investigate the retry API\n/agents spawn reviewer --name auth-review -- Inspect src/auth\n/agents spawn worker -- Implement the approved change in the current checkout\nFresh is the default; --fork inherits chat history. In the guided task form, Tab toggles Fresh/Fork without losing the draft; Ctrl+G opens the configured external editor by default. Existing conversations are never overwritten. Writers use a shared checkout one at a time and preserve unrelated edits. Web startup may be REQUESTED via main, not yet started."
 			: command.name === "send" ? "\nExample: /agents send /root/researcher Also check timeouts.\nOmit target/message to use a picker/editor. Running receives direction; retained receives a follow-up."
 			: command.name === "resume" ? "\nOnly conversations with accepted pending input are eligible. To ask a completed helper another question, use send."
 			: command.name === "stop" ? "\nStopping a parent stops its working descendants too. Escape/Alt+X in main does not stop independent helpers."
@@ -45,7 +45,7 @@ export function helpText(target: string | undefined, roles: readonly Role[]): st
 			: "";
 		return `/agents ${command.usage}\n${command.description}${extra}`;
 	}
-	return `Agent commands\n${COMMANDS.map(c => `/agents ${c.usage}\n  ${c.description}`).join("\n")}\n\nRole templates (not running conversations):\n${roles.map(r => `  ${r.name} [${r.writer ? "WRITER; prepared worktree required" : "read-only"}] — ${oneLine(r.description, 200)}`).join("\n")}\n\nUse /agents help <command>, /agents <command> help, or /agents <command> --help. Existing paths identify retained conversations; roles are templates for new ones.`;
+	return `Agent commands\n${COMMANDS.map(c => `/agents ${c.usage}\n  ${c.description}`).join("\n")}\n\nRole templates (not running conversations):\n${roles.map(r => `  ${r.name} [${r.writer ? "WRITER; shared checkout" : "read-only"}] — ${oneLine(r.description, 200)}`).join("\n")}\n\nUse /agents help <command>, /agents <command> help, or /agents <command> --help. Existing paths identify retained conversations; roles are templates for new ones.`;
 }
 export function splitCommand(args: string): { command: string; rest: string } {
 	const match = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(args);
@@ -86,12 +86,12 @@ export function commandHint(editorText: string, threads: readonly Thread[], role
 	if (command === "help") { const target = COMMANDS.find(c => c.name === rest.trim()); return target ? `${target.usage} — ${target.description}` : "Help: choose the command whose behavior/usage you want to inspect."; }
 	if (command === "spawn") {
 		const name = rest.trimStart().split(/\s/)[0], role = roles.find(r => r.name === name);
-		return role ? `NEW ${role.name} (${role.writer ? "writer: prepared worktree + full base SHA required" : "read-only"}) — ${oneLine(role.description)}` : "Spawn: choose a role template, not a retained /root/path. Omit the task for the existing/new chooser.";
+		return role ? `NEW ${role.name} (${role.writer ? "writer: main's shared checkout; one writer at a time" : "read-only"}) — ${oneLine(role.description)}` : "Spawn: choose a role template, not a retained /root/path. Omit the task for the existing/new chooser.";
 	}
 	const path = rest.trimStart().split(/\s/)[0], thread = threads.find(t => t.path === path);
 	return `${spec.usage} — ${thread ? `${stateLabel(thread)} · ${threadDescription(thread)}. ` : ""}${spec.description}`;
 }
-export interface SpawnDraft { role?: string; name?: string; task?: string; context: "fresh" | "fork"; cwd?: string; base?: string; }
+export interface SpawnDraft { role?: string; name?: string; task?: string; context: "fresh" | "fork"; }
 /** Small header parser: flags precede --/task; task text itself is never shell-tokenized. */
 function word(text: string, start: number): { value: string; end: number } | undefined {
 	let i = start; while (/\s/.test(text[i] ?? "") && i < text.length) i++;
@@ -123,7 +123,7 @@ export function parseSpawn(text: string): SpawnDraft {
 		if (!token.value.startsWith("--")) { result.task = text.slice(end).trim(); return result; }
 		if (seen.has(token.value)) throw new Error(`Duplicate spawn option: ${token.value}`); seen.add(token.value);
 		if (token.value === "--fork") { result.context = "fork"; end = token.end; continue; }
-		const key = ({ "--name": "name", "--cwd": "cwd", "--base": "base" } as const)[token.value as "--name"];
+		const key = token.value === "--name" ? "name" : undefined;
 		if (!key) throw new Error(`Unknown spawn option: ${token.value}. Put -- before task text beginning with dashes.`);
 		const value = word(text, token.end); if (!value?.value || value.value.startsWith("--")) throw new Error(`${token.value} requires a value`);
 		result[key] = value.value; end = value.end;

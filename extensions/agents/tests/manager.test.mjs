@@ -173,10 +173,10 @@ test('agent_release rejects paused/unknown states, packet/outbox, live/preparing
 test('uncertain cancellation holds writer ownership until explicit acknowledgment', async () => {
   const f=fixture(); await f.tree.spawn('/root',writer('w')); await flush();
   f.drivers.get('/root/w').events.uncertain(); await f.tree.stop('/root','w');
-  assert.match(f.tree.mainGate('write',true),/w/); assert.equal(f.leases.size,1);
+  assert.match(f.tree.mainGate('write',true),/w/);
   await assert.rejects(f.tree.steer('/root','w','resume'),/Uncertain command/);
   assert.throws(()=>f.tree.forget('w'),/uncertain/);
-  f.tree.acknowledgeStop('w'); assert.equal(f.leases.size,0); assert.equal(f.tree.mainGate('write',true),undefined); f.tree.mainDone('write');
+  f.tree.acknowledgeStop('w'); assert.equal(f.tree.mainGate('write',true),undefined); f.tree.mainDone('write');
 });
 test('stopping during preparation cannot launch a late child', async () => {
   const held=deferred(), f=fixture({prepare:async t=>{await held.promise;return {sessionFile:`/s/${t.id}`,leaf:null};}});
@@ -190,5 +190,5 @@ test('retained quota and invalid roles/inputs fail before preparation or model w
   await assert.rejects(f.tree.spawn('/root',reader('b')),/Retained-agent limit/);
   await f.tree.suspend();
   const g=fixture(); await assert.rejects(g.tree.spawn('/root',{...reader('bad'),role:'unknown'}),/Unknown role/);
-  await assert.rejects(g.tree.spawn('/root',{...reader('bad'),cwd:'/other'}),/writer-only/);
+  await assert.rejects(g.tree.spawn('/root',{...reader('bad'),task:''}),/nonempty/);
 });

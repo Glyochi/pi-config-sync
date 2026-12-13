@@ -13,6 +13,8 @@ test('real SDK child has native persistent input, repository/global instructions
   assert.deepEqual(f.calls,['task-1']);assert.equal(f.thread.pending.length,0);
   assert.match(JSON.stringify(f.requests[1]),/source evidence/);
   assert.match(readFileSync(f.thread.sessionFile,'utf8'),/agents:input.v1/);
+  assert.ok(f.thread.sessionFile.startsWith(join(f.agentDir,'state','agents','sessions',f.root.getSessionId())));
+  assert.equal(f.thread.sessionFile.startsWith(join(f.dir,'sessions')),false);
   assert.throws(()=>readFileSync(join(f.dir,'extension-ran')));
   assert.deepEqual(f.requests[0].messages.filter(m=>m.role==='system').flatMap(m=>m.toolsAdded??[]).map(t=>t.name).sort(),['find','grep','ls','read']);
 });
@@ -30,10 +32,10 @@ test('consumed native mailbox IDs are reconciled before reopening; follow-up pre
   const sm=sdk.SessionManager.open(f.thread.sessionFile), inputs=sm.getBranch().filter(e=>e.type==='custom_message'&&e.customType===INPUT);
   assert.equal(inputs.length,2);assert.deepEqual(inputs.map(e=>e.details.ids),[['task-1'],['follow-1']]);assert.match(JSON.stringify(f.requests.at(-1)),/new follow-up/);assert.equal(f.thread.task,'fixture assignment','follow-ups do not replace the original assigned task');
 });
-test('native writer edits only prepared worktree; direct writes outside it are denied', async t=>{
+test('native writer edits directly in main shared checkout; direct writes outside it are denied', async t=>{
   const f=await setup(t,(_ctx,n)=>n===1?assistant([{type:'toolCall',id:'inside',name:'write',arguments:{path:'result.txt',content:'patch'}}],'toolUse'):n===2?assistant([{type:'toolCall',id:'outside',name:'write',arguments:{path:'../escaped.txt',content:'escape'}}],'toolUse'):assistant([{type:'text',text:'handoff'}]),true);
   await f.driver.run([...f.thread.pending]);assert.equal(readFileSync(join(f.cwd,'result.txt'),'utf8'),'patch');assert.throws(()=>readFileSync(join(f.dir,'escaped.txt')));
-  assert.match(JSON.stringify(f.requests.at(-1)),/inside its prepared worktree/);
+  assert.match(JSON.stringify(f.requests.at(-1)),/main's shared working directory/);
 });
 test('native writer stop while shell is open reports uncertainty rather than promising process termination', async t=>{
   const f=await setup(t,(_ctx,n)=>n===1?assistant([{type:'toolCall',id:'shell',name:'bash',arguments:{command:'sleep 3'}}],'toolUse'):assistant([{type:'text',text:'finished'}]),true);
@@ -41,10 +43,10 @@ test('native writer stop while shell is open reports uncertainty rather than pro
   for(let i=0;i<100&&!f.activities.includes('Tool: bash');i++) await new Promise(r=>setTimeout(r,5));
   assert.ok(f.activities.includes('Tool: bash'));f.controller.abort();await run.catch(()=>{});assert.equal(f.thread.uncertain,true);
 });
-test('attempt count cannot bypass initial clean-base validation before a writer has actually started',async t=>{
+test('legacy worktree workers cannot resume or redirect into the shared checkout',async t=>{
   const f=await setup(t,()=>assistant([{type:'text',text:'answer'}]),true);f.driver.dispose();
-  f.thread.run=2;f.thread.writerStarted=false;writeFileSync(join(f.main,'uncommitted'),'main became dirty before writer admission');
-  await assert.rejects(f.runner.open(f.thread,f.events,new AbortController().signal),/Main checkout is dirty/);
+  f.thread.run=2;f.thread.workspaceKind='legacy-worktree';f.thread.cwd=join(f.dir,'old-worktree');
+  await assert.rejects(f.runner.open(f.thread,f.events,new AbortController().signal),/cannot be resumed/);
   assert.equal(f.requests.length,0);
 });
 test('reopening with an out-of-scope model fails without fallback or a provider call', async t=>{

@@ -2,14 +2,12 @@ import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil
 import { Type } from "typebox";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import quiz from "./quiz.ts";
 import mdLog, { linkedNote } from "./md-log.ts";
 import { notebookStatus } from "./note-store.ts";
 import { artifactPath } from "./policy.ts";
 import { chromePath, chromeSandboxDisabled, findExecutable, MMDC, registerVisualTools } from "./visual-tools/common.ts";
 
 export default function learn(pi: ExtensionAPI): void {
-	quiz(pi);
 	mdLog(pi);
 	registerVisualTools(pi, "mermaid");
 	registerVisualTools(pi, "svg");

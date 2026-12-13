@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,6 +13,20 @@ const extensions=dirname(dirname(fileURLToPath(import.meta.url)));
 const parentExtensions=dirname(extensions);
 const done=(text)=>({role:'assistant',content:[{type:'text',text}],api:'openai-completions',provider:'tree-fixture',model:'test',stopReason:'stop',timestamp:Date.now(),usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
 async function until(predicate) { for(let i=0;i<400;i++){if(predicate())return;await new Promise(r=>setTimeout(r,5));}throw new Error('Fixture condition timed out'); }
+const DAY=24*60*60*1000;
+async function completed(f,path,role='reviewer') {
+  await f.call('agent_spawn',{path,role,task:'Completed cleanup fixture',context:'fresh'});
+  await until(()=>f.records().find(t=>t.path===`/root/${path}`)?.state==='completed');
+  const thread=f.records().find(t=>t.path===`/root/${path}`);
+  await until(()=>f.sm.getBranch().some(e=>e.type==='custom_message'&&e.customType===RESULT&&e.details?.ids?.includes(`${thread.id}:${thread.run}:completed`)));
+  await f.session.waitForIdle();return thread;
+}
+function aged(f,thread,age) {
+  f.sm.appendCustomEntry(REGISTRY,{version:1,rootId:f.sm.getSessionId(),threads:[{...thread,updatedAt:typeof age==='number'?Date.now()-age:age}]});
+}
+async function reattach(f) {
+  await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:f.sm.getLeafId(),fromExtension:false});
+}
 async function setup(t, childScript, withWeb=false, rootScript, initialize=true, mode='rpc') {
   const dir=mkdtempSync(join(tmpdir(),'pi-agent-integration-')),agentDir=join(dir,'agent'),cwd=join(dir,'project');mkdirSync(agentDir);mkdirSync(cwd);
   writeFileSync(join(agentDir,'permissions.jsonc'),'{}');
@@ -175,17 +187,14 @@ test('busy main receives a retained result after settlement changes the live con
   await until(()=>f.sm.getBranch().some(e=>e.type==='custom_message'&&e.customType===RESULT));await f.session.waitForIdle();
   assert.match(JSON.stringify(f.requests.at(-1)),/Retained helper agents/,'structured guidance survives custom-message continuation');
 });
-test('real main write/shell gates include user bash while a prepared writer is active',async t=>{
+test('real main write/shell gates include user bash while a shared-checkout writer is active',async t=>{
   let release;const gate=new Promise(r=>release=r);
   const f=await setup(t,async(_path,_ctx,options)=>{await Promise.race([gate,new Promise(r=>options.signal.addEventListener('abort',r,{once:true}))]);return done('writer handoff');},false,context=>{
     const last=JSON.stringify(context.messages.at(-1));
     if(last.includes('TRY_ROOT_WRITE'))return {...done(''),content:[{type:'toolCall',id:`write-${Date.now()}`,name:'write',arguments:{path:last.includes('AFTER')?'main-can-write-now':'must-not-write',content:'fixture'}}],stopReason:'toolUse'};
     return done('main finished');
   });
-  const git=(...args)=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-  git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
-  const base=git('rev-parse','HEAD'),work=join(f.dir,'prepared-work');git('worktree','add','-b','worker',work,base);
-  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Bounded change',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='running');
+  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Bounded change',context:'fresh'});await until(()=>f.records()[0]?.state==='running');
   await f.session.prompt('TRY_ROOT_WRITE');
   const blocked=f.sm.getBranch().findLast(e=>e.type==='message'&&e.message.role==='toolResult'&&e.message.toolName==='write');
   assert.match(JSON.stringify(blocked),/Writer ownership/);assert.equal(existsSync(join(f.cwd,'must-not-write')),false);
@@ -217,10 +226,7 @@ test('failed ownership in a second main runtime blocks model writes and host-dis
     if(JSON.stringify(context.messages.at(-1)).includes('TRY_SECOND_OWNER_WRITE'))return {...done(''),content:[{type:'toolCall',id:'second-write',name:'write',arguments:{path:'second-owner-must-not-write',content:'bad'}}],stopReason:'toolUse'};
     return done('main');
   });
-  const git=(...args)=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-  git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
-  const base=git('rev-parse','HEAD'),work=join(f.dir,'owned-worktree');git('worktree','add','-b','worker',work,base);
-  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Keep the writer slot',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='running');
+  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Keep the writer slot',context:'fresh'});await until(()=>f.records()[0]?.state==='running');
   const priorAgentDir=process.env.PI_CODING_AGENT_DIR;process.env.PI_CODING_AGENT_DIR=f.agentDir;
   let second; const sm=sdk.SessionManager.open(f.sm.getSessionFile());
   try {
@@ -247,17 +253,16 @@ test('real agent_release tool unregisters while preserving transcript and fresh 
   await f.call('agent_spawn',{path:'releaseme',role:'reviewer',task:'Fresh conversation',context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
   assert.notEqual(f.records()[0].id,first.id);assert.notEqual(f.records()[0].sessionFile,first.sessionFile);
 });
-test('release leaves real prepared worktree, branch, transcript, and lease artifacts untouched',async t=>{
-  const f=await setup(t,()=>done('writer handoff'));
-  const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-  git(f.cwd,'init','-b','main');git(f.cwd,'config','user.name','Fixture');git(f.cwd,'config','user.email','fixture@example.invalid');writeFileSync(join(f.cwd,'tracked.txt'),'base');writeFileSync(join(f.cwd,'preserved.txt'),'keep me');git(f.cwd,'add','.');git(f.cwd,'commit','-m','base');
-  const base=git(f.cwd,'rev-parse','HEAD'),work=join(f.dir,'release-worktree');git(f.cwd,'worktree','add','-b','release-worker',work,base);
-  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Complete fixture writer',cwd:work,base,context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
-  const thread=f.records()[0],session=readFileSync(thread.sessionFile,'utf8'),worktrees=git(f.cwd,'worktree','list','--porcelain'),branches=git(f.cwd,'branch','--list'),lease=join(f.agentDir,'state','agents','leases',createHash('sha256').update(`worktree:${work}`).digest('hex'));
-  assert.equal(existsSync(lease),false,'normal settlement released writer lease before unregister');
+test('release preserves shared-checkout edits and the isolated helper transcript',async t=>{
+  const f=await setup(t,()=>done('writer handoff'));writeFileSync(join(f.cwd,'preserved.txt'),'keep me');
+  await f.call('agent_spawn',{path:'writer',role:'worker',task:'Complete fixture writer',context:'fresh'});await until(()=>f.records()[0]?.state==='completed');
+  const thread=f.records()[0],session=readFileSync(thread.sessionFile,'utf8');
+  assert.equal(thread.cwd,f.cwd);assert.equal(thread.workspaceKind,'shared');
+  assert.ok(thread.sessionFile.startsWith(join(f.agentDir,'state','agents','sessions',f.sm.getSessionId())));
+  assert.equal(sdk.SessionManager.continueRecent(f.cwd,join(f.dir,'sessions')).getSessionFile(),f.sm.getSessionFile());
   const receipt=await f.call('agent_release',{path:'writer'});
-  assert.equal(receipt.details.released[0].artifact.cwd,work);assert.equal(readFileSync(thread.sessionFile,'utf8'),session);
-  assert.equal(readFileSync(join(work,'preserved.txt'),'utf8'),'keep me');assert.equal(git(f.cwd,'worktree','list','--porcelain'),worktrees);assert.equal(git(f.cwd,'branch','--list'),branches);assert.equal(existsSync(lease),false);
+  assert.equal(receipt.details.released[0].artifact.cwd,f.cwd);assert.equal(readFileSync(thread.sessionFile,'utf8'),session);
+  assert.equal(readFileSync(join(f.cwd,'preserved.txt'),'utf8'),'keep me');
 });
 test('displayed reports/output strip terminal and bidi controls without rewriting the native transcript',async t=>{
   const raw='fixture-output\x1b[2J\x1b]52;c;unsafe\x07\u061c\u202e';
@@ -309,13 +314,12 @@ test('busy-main dequeue/abort settles an undelivered UI request and permits retr
   await f.session.prompt('/agents spawn researcher --name queued-web -- Replacement explicit task');await until(()=>f.records()[0]?.state==='completed');
   assert.equal(f.records()[0].path,'/root/queued-web');assert.equal(f.records()[0].task,'Replacement explicit task');assert.equal(f.records().length,1);
 });
-test('manual worker commands retain dirty-base rejection and never create or repair a workspace',async t=>{
-  const f=await setup(t,()=>done('not expected'));
-  const git=(...args)=>execFileSync('git',args,{cwd:f.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-  git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');git('add','.');git('commit','-m','base');
-  const base=git('rev-parse','HEAD'),work=join(f.dir,'prepared space');git('worktree','add','-b','manual-worker',work,base);writeFileSync(join(f.cwd,'dirty-main'),'user work');
-  await f.session.prompt(`/agents spawn worker --cwd "${work}" --base ${base} -- Implement a change`);
-  assert.equal(f.records().length,0);assert.match(String(f.notifications.at(-1)[0]),/Main checkout is dirty/);assert.equal(existsSync(join(f.cwd,'dirty-main')),true);assert.equal(git('worktree','list','--porcelain').includes(work),true);
+test('manual worker commands reject removed Git flags and never create a workspace',async t=>{
+  const f=await setup(t,()=>done('not expected'));writeFileSync(join(f.cwd,'dirty-main'),'user work');
+  await f.session.prompt('/agents spawn worker --cwd /tmp/work --base abc -- Implement a change');
+  assert.equal(f.records().length,0);assert.match(String(f.notifications.at(-1)[0]),/Unknown spawn option: --cwd/);assert.equal(existsSync(join(f.cwd,'dirty-main')),true);
+  await f.session.prompt('/agents spawn worker -- Implement a change');await until(()=>f.records()[0]?.state==='completed');
+  assert.equal(f.records()[0].cwd,f.cwd);assert.equal(f.records()[0].workspaceKind,'shared');
 });
 test('parent navigation stops old work before moving; old registry never leaks into new branch',async t=>{
   const f=await setup(t,async(_path,_ctx,options)=>{await new Promise(r=>options.signal.addEventListener('abort',r,{once:true}));return done('stopped');});
@@ -326,4 +330,80 @@ test('parent navigation stops old work before moving; old registry never leaks i
   await f.session.extensionRunner.emit({type:'session_tree',oldLeafId:null,newLeafId:checkpoint,fromExtension:false});
   assert.deepEqual(f.records(),[],'new checkpoint must not acquire the previous live tree');
   const status=await f.call('agent_status');assert.deepEqual(status.details,[]);
+});
+
+test('actual global reload releases and reacquires one root owner without blocking main',async t=>{
+  const f=await setup(t,()=>done('child'),false,context=>{
+    if(JSON.stringify(context.messages.at(-1)).includes('RELOAD_WRITE'))return {...done(''),content:[{type:'toolCall',id:'reload-write',name:'write',arguments:{path:'reload-main-write',content:'ok'}}],stopReason:'toolUse'};
+    return done('main');
+  });
+  await f.session.reload();await f.session.reload();
+  await f.session.prompt('RELOAD_WRITE');assert.equal(readFileSync(join(f.cwd,'reload-main-write'),'utf8'),'ok');
+  const status=await f.call('agent_status');assert.deepEqual(status.details,[]);
+});
+
+test('unrelated helper configuration failure leaves main model writes and user bash available',async t=>{
+  const f=await setup(t,()=>done('child'),false,context=>{
+    if(JSON.stringify(context.messages.at(-1)).includes('DEGRADED_WRITE'))return {...done(''),content:[{type:'toolCall',id:'degraded-write',name:'write',arguments:{path:'degraded-main-write',content:'ok'}}],stopReason:'toolUse'};
+    return done('main');
+  });
+  const settingsPath=join(f.agentDir,'extensions','agents','settings.json');writeFileSync(settingsPath,'{ invalid');
+  await reattach(f);await f.session.prompt('DEGRADED_WRITE');assert.equal(readFileSync(join(f.cwd,'degraded-main-write'),'utf8'),'ok');
+  const command='printf ok > degraded-user-bash',interception=await f.session.extensionRunner.emitUserBash({type:'user_bash',command,cwd:f.cwd,excludeFromContext:false});
+  const shell=await f.session.executeBash(command,undefined,{operations:interception?.operations});assert.equal(shell.exitCode,0);assert.equal(readFileSync(join(f.cwd,'degraded-user-bash'),'utf8'),'ok');
+  writeFileSync(settingsPath,'{}');await f.session.prompt('/agents reload');const status=await f.call('agent_status');assert.deepEqual(status.details,[]);
+});
+
+test('session-start cleanup keeps exactly 24h and unregisters strictly beyond it without touching transcripts',async t=>{
+  const fixed=Date.now();t.mock.method(Date,'now',()=>fixed);
+  const f=await setup(t,()=>done('cleanup handoff')),thread=await completed(f,'expiring'),source=readFileSync(thread.sessionFile,'utf8');
+  aged(f,thread,DAY);await reattach(f);assert.equal(f.records().length,1);
+  aged(f,f.records()[0],DAY+1);await reattach(f);assert.equal(f.records().length,0);assert.equal(readFileSync(thread.sessionFile,'utf8'),source);
+});
+
+test('agent-settled and admission triggers use the same strict cleanup predicate without reattach',async t=>{
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const f=await setup(t,()=>done('cleanup handoff')),first=await completed(f,'settled-expiry'),source=readFileSync(first.sessionFile,'utf8');
+  now+=DAY+1;await f.session.prompt('Trigger a real agent settlement');assert.equal(f.records().length,0);assert.equal(readFileSync(first.sessionFile,'utf8'),source);
+  const second=await completed(f,'admission-expiry'),secondSource=readFileSync(second.sessionFile,'utf8');now+=DAY+1;
+  await f.call('agent_spawn',{path:'admission-expiry',role:'reviewer',task:'Trigger same-path admission cleanup',context:'fresh'});
+  assert.deepEqual(f.records().map(t=>t.path),['/root/admission-expiry']);assert.notEqual(f.records()[0].id,second.id);assert.equal(readFileSync(second.sessionFile,'utf8'),secondSource);
+});
+
+test('manual same-path admission cleans expired names before allocation',async t=>{
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const f=await setup(t,()=>done('manual cleanup')),first=await completed(f,'manual-expiry');now+=DAY+1;
+  await f.session.prompt('/agents spawn reviewer --name manual-expiry -- Replacement after expiry');
+  await until(()=>f.records()[0]?.state==='completed');assert.equal(f.records()[0].path,'/root/manual-expiry');assert.notEqual(f.records()[0].id,first.id);
+});
+
+test('expired nested subtree unregisters with native INPUT and root RESULT evidence',async t=>{
+  let now=Date.now();t.mock.method(Date,'now',()=>now);let releaseParent;
+  const parentGate=new Promise(resolve=>releaseParent=resolve),calls=new Map(),script=async path=>{const n=(calls.get(path)??0)+1;calls.set(path,n);
+    if(path==='/root/parent'&&n===1)return {...done(''),content:[{type:'toolCall',id:'nested-spawn',name:'agent_spawn',arguments:{path:'child',role:'reviewer',task:'Return nested evidence',context:'fresh'}}],stopReason:'toolUse'};
+    if(path==='/root/parent'){await parentGate;return done('parent complete');}return done('child complete');};
+  const f=await setup(t,script);await f.call('agent_spawn',{path:'parent',role:'reviewer',task:'Coordinate one nested result',context:'fresh'});
+  await until(()=>f.records().find(t=>t.path==='/root/parent/child')?.state==='completed');releaseParent();
+  await until(()=>f.records().find(t=>t.path==='/root/parent')?.state==='completed');
+  const parent=f.records().find(t=>t.path==='/root/parent'),child=f.records().find(t=>t.path==='/root/parent/child'),childNotice=`${child.id}:${child.run}:completed`;
+  await until(()=>f.sm.getBranch().some(e=>e.type==='custom_message'&&e.customType===RESULT&&e.details?.ids?.includes(`${parent.id}:${parent.run}:completed`)));await f.session.waitForIdle();
+  const parentNative=sdk.SessionManager.open(parent.sessionFile);parentNative.appendMessage({role:'custom',customType:'agents:input.v1',content:'[result]\nnested evidence',display:true,details:{ids:[childNotice]},timestamp:now});
+  f.sm.appendCustomEntry(REGISTRY,{version:1,rootId:f.sm.getSessionId(),threads:[{...parent,pending:[]},child]});await reattach(f);
+  const parentSource=readFileSync(parent.sessionFile,'utf8'),childSource=readFileSync(child.sessionFile,'utf8');now+=DAY+1;await f.session.prompt('Trigger nested cleanup settlement');
+  assert.equal(f.records().length,0);assert.equal(readFileSync(parent.sessionFile,'utf8'),parentSource);assert.equal(readFileSync(child.sessionFile,'utf8'),childSource);
+});
+
+test('same-path history from another conversation cannot establish incorporation',async t=>{
+  const fixed=Date.now();t.mock.method(Date,'now',()=>fixed);
+  const f=await setup(t,()=>done('cleanup handoff')),thread=await completed(f,'identity');
+  aged(f,{...thread,id:'different-conversation-id'},DAY+1);await reattach(f);
+  assert.equal(f.records().length,1);assert.equal(f.records()[0].id,'different-conversation-id');
+});
+
+test('cleanup preserves undelivered notices and invalid timestamps',async t=>{
+  const fixed=Date.now();t.mock.method(Date,'now',()=>fixed);
+  const f=await setup(t,()=>done('cleanup handoff')),thread=await completed(f,'evidence');
+  aged(f,thread,DAY+1);f.sm.appendCustomEntry('agents:notice.v1',{rootId:f.sm.getSessionId(),notice:{id:`${thread.id}:not-incorporated`,path:thread.path,state:'completed',content:'pending'}});
+  await reattach(f);assert.equal(f.records().length,1);
+  aged(f,f.records()[0],'invalid');await reattach(f);assert.equal(f.records().length,1);
 });

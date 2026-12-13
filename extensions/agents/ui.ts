@@ -253,7 +253,7 @@ export function viewerRows(threads: readonly Thread[], roles: readonly Role[], r
 	};
 	visit(ROOT);
 	for (const r of requests) out.push({ key: `request:${r.id}`, group: "LAUNCH REQUESTS — NOT AGENTS", request: true, label: `${r.path} [${r.status}] · ${r.role} · via main` });
-	for (const r of roles) out.push({ key: `role:${r.name}`, group: "START NEW — ROLE TEMPLATES", role: r.name, label: `+ ${r.name} [NEW ${r.writer ? "WRITER; prepared worktree required" : "READ-ONLY"}] · ${threads.filter(t => t.role.name === r.name && ["starting", "running", "queued", "waiting"].includes(t.state)).length} live/queued · ${oneLine(r.description)}` });
+	for (const r of roles) out.push({ key: `role:${r.name}`, group: "START NEW — ROLE TEMPLATES", role: r.name, label: `+ ${r.name} [NEW ${r.writer ? "WRITER; shared checkout" : "READ-ONLY"}] · ${threads.filter(t => t.role.name === r.name && ["starting", "running", "queued", "waiting"].includes(t.state)).length} live/queued · ${oneLine(r.description)}` });
 	return out;
 }
 export async function openViewer(ctx: ExtensionContext, tree: AgentTree, messages: (t: Thread) => unknown[], valid: () => boolean, options: ViewerOptions = {}): Promise<ViewerAction | undefined> {
@@ -408,7 +408,7 @@ export async function openViewer(ctx: ExtensionContext, tree: AgentTree, message
 					return [panelRule(theme, columns, color, "HELPER CHAT · main continues separately", "top"),
 						panelRow(theme, columns, color, chatIdentity(thread, inner, theme), "customMessageBg"),
 						panelRow(theme, columns, color, theme.fg("customMessageText", cleanText(`${thread.model} · thinking ${thread.thinking}`)), "customMessageBg"),
-						panelRow(theme, columns, color, theme.fg("dim", `${oneLine(thread.role.description)} · ${thread.pending.length} pending · ${thread.role.writer ? `workspace ${oneLine(thread.cwd)}` : "read-only"}`)),
+						panelRow(theme, columns, color, theme.fg("dim", `${oneLine(thread.role.description)} · ${thread.pending.length} pending · ${thread.role.writer ? `shared ${oneLine(thread.cwd)}` : "read-only"}`)),
 						panelRow(theme, columns, color, theme.fg("dim", `Messages ${this.historyStart + 1}–${this.historyEnd}/${this.messageCount} · ${oneLine(thread.status)}`)),
 						panelRule(theme, columns, color), ...body.map(line => panelRow(theme, columns, color, line)), ...footer].slice(0, height);
 				} catch (error) { return [panelRule(theme, columns, color, "HELPER CHAT", "top"), panelRow(theme, columns, color, theme.fg("warning", cleanText(String(error)))), panelRow(theme, columns, color, "Ctrl+C TREE · helpers unaffected"), panelRule(theme, columns, color, "", "bottom")]; }

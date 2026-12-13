@@ -42,19 +42,24 @@ automatic Scout routing.
   independently evaluate evidence and own their verdict.
 - **One writer per managed tree, including main.** Helper writers queue FIFO;
   additional input preserves queue position. Main cannot mutate while a helper
-  owns writing; writable helpers spawn only readers. New workers require a
-  prepared, separate same-repository worktree: local branch, full base SHA, clean
-  main/worktree and matching HEADs. Revalidate at admission; retained continuation
-  preserves repository identity. Worker commands stay finite; no background jobs
-  or unprepared shared-service mutation. Main reviews/integrates handoffs.
+  owns writing; writable helpers spawn only readers. New workers use main's shared
+  current working directory with `workspaceKind: "shared"`; no `cwd`/`base`, Git
+  repository, clean checkpoint, branch, or worktree is required. Preserve unrelated
+  edits and the canonical path on resume. Legacy worktree workers are non-resumable
+  and never redirect into main. Worker commands stay finite; no background jobs or
+  unprepared shared-service mutation. Main reviews the current files/diff after
+  the writer slot is free; no automatic commit/stash/merge or artifact cleanup.
 - **Release and cleanup.** `agent_release` unregisters only completed/stopped/failed
   descendant subtrees with no pending packets/outbox, uncertainty, or live/preparing
   execution; it preserves artifacts and already delivered messages, but released
-  conversations cannot resume. After handoffs are integrated, tests and preservation
-  are complete, and no retained worker or workspace-dependent reader remains, main
-  inspects dirty/untracked/ignored files and performs authorized ordinary non-forced
-  worktree cleanup. If unsafe or unauthorized, report the concrete blocker. Branch
-  deletion is separate; no automatic cleanup or allocator.
+  conversations cannot resume. Automatic cleanup at session start, main settlement,
+  and helper admission unregisters only whole delivered-terminal subtrees whose
+  newest timestamp is strictly over 24 hours old. Root `RESULT` and nested consumed
+  `INPUT` evidence are required; empty outboxes alone are insufficient. Nonterminal,
+  pending, uncertain, unexpired, unreadable, or invalid-timestamp records remain.
+  Cleanup never deletes transcripts, checkout changes, worktrees, branches, or other
+  artifacts and never force-evicts at capacity. UI-only `/agents forget` handles
+  inactive legacy writers without claiming uncertainty/external processes resolved.
 
 ## Interaction
 
@@ -118,7 +123,7 @@ automatic Scout routing.
   evidence, except the exact Codex diagnostic `Codex error: The usage limit has been
   reached`, which retries without it and may continue once per minute until recovery
   or stop. Other ambiguous usage quotas stop. Native backoff keeps the active
-  slot/writer lease.
+  slot/writer ownership.
   Recovery continues the same session
   without task-packet replay or completed-tool re-execution. Preserve partial
   history/usage and labeled diagnostics, exactly-once control consumption, true
@@ -135,9 +140,10 @@ automatic Scout routing.
 
 ## Maintenance boundaries
 
-No automatic workspace allocation, stash/commit, merge, push or cleanup; no
-approval forwarding, workflow scripts, schedules, watchdog models, role memory,
-external runners or container orchestration.
+No automatic workspace allocation, stash/commit, merge, push, or artifact deletion;
+no approval forwarding, workflow scripts, schedules, watchdog models, role memory,
+external runners or container orchestration. Stale registry unregistration is
+opportunistic at lifecycle boundaries, not a timer or background service.
 
 Use public Pi APIs, not patched dependencies/private fallbacks. Deliberate behavior
 changes update this contract and regression tests together. Run the

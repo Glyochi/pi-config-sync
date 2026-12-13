@@ -45,7 +45,7 @@ no abort/crash restart is added. A recovered request continues the same session
 without a new user prompt. Main's eligible failures keep retrying natively until
 recovery, stop, or the practical safety bound; terminal/ambiguous errors retain
 the ordinary failed-turn outcome. Managed children keep the active slot and any
-writer lease during retries, then remain failed on a terminal outcome with one
+writer slot during retries, then remain failed on a terminal outcome with one
 final notice. Explicit stop, abort/crash and uncertain-shell safeguards are
 unchanged; see [agents operation](agents/README.md#temporary-provider-failures).
 

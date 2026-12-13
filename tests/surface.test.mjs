@@ -44,7 +44,8 @@ test('static prompt and skill wording contracts (not evidence that models follow
 test('fresh and reloaded resource surfaces retain the normal main agent and constrained helpers', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'pi-surface-')); t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const settings = JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'));
-  assert.equal(settings.packages.length, 5);
+  assert.equal(settings.packages.length, 4);
+  assert.ok(settings.packages.every(p => !p.includes('rpiv-ask-user-question')));
   assert.ok(settings.packages.every(p => !/pi-subagents|pi-toggle-skills/.test(p)));
   assert.ok(settings.packages.includes('npm:pi-nvim@0.2.5'));
   assert.equal(settings.compaction.enabled, false);
@@ -54,10 +55,13 @@ test('fresh and reloaded resource surfaces retain the normal main agent and cons
     await loader.reload();
     const loaded = loader.getExtensions();
     assert.deepEqual(loaded.errors, []);
+    assert.ok(loaded.extensions.some(e => e.path.includes('/extensions/questionnaire/')), 'standalone questionnaire toolkit loaded');
     const commands = loaded.extensions.flatMap(e => [...e.commands.keys()]);
     const tools = loaded.extensions.flatMap(e => [...e.tools.keys()]);
     assert.equal(new Set(commands).size, commands.length, 'duplicate commands');
     assert.equal(new Set(tools).size, tools.length, 'duplicate tools');
+    assert.equal(tools.filter(name => name === 'ask_user_question').length, 1, 'exactly one preference adapter');
+    assert.equal(tools.filter(name => name === 'learn_quiz').length, 1, 'exactly one quiz adapter');
     for (const name of ['agents', 'abort', 'pin-packages', 'permissions', 'undo', 'redo', 'undo-cleanup', 'gitsync', 'pi-nvim-info', 'learn-log', 'learn-unlog', 'learn-doctor']) assert.ok(commands.includes(name), name);
     for (const name of ['ask', 'plan', 'build', 'toggle-skills', 'run', 'council', 'parallel-review']) assert.ok(!commands.includes(name), name);
     for (const name of ['subagent', 'subagents_enable', 'bg_wait', 'subagent_supervisor', 'plan_create', 'plan_status']) assert.ok(!tools.includes(name), name);

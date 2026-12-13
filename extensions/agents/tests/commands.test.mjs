@@ -9,7 +9,7 @@ const {prepareLaunch,chooseTarget}=await importTS('../command-ui.ts');
 
 test('described command help works in either order, including without an initialized tree',async t=>{
   assert.equal(helpTarget('send help'),'send');assert.equal(helpTarget('send --help'),'send');assert.equal(helpTarget('help send'),'send');assert.equal(helpTarget('send /root/a please help'),undefined);
-  assert.match(helpText('send',roles),/running|live/i);assert.match(helpText('spawn',roles),/worktree/);
+  assert.match(helpText('send',roles),/running|live/i);assert.match(helpText('spawn',roles),/shared checkout/);
   const roleHelp=helpText(undefined,roles);assert.match(roleHelp,/researcher/);assert.match(roleHelp,/scout/);
   assert.ok(argumentSuggestions('spawn sc',[],roles)?.some(s=>s.value==='spawn scout '));
   const f=await load('../agents/index.ts');t.after(()=>f.close());await f.command('agents','send help');assert.match(f.notices.at(-1)[0],/Send direction/);
@@ -39,11 +39,11 @@ test('forced Tab completes logical agents, preserves message suffix/cursor, and 
   const disabled=createAgentProvider(previous,()=>({threads:[],roles}),()=>false);await disabled.getSuggestions(['/agents se'],0,10,{signal,force:true});assert.equal(fallback,2);
   await f.tree.suspend();
 });
-test('spawn parser preserves task text and handles quoted worktree paths without shell evaluation',()=>{
+test('spawn parser preserves task text and rejects removed workspace flags',()=>{
   assert.deepEqual(parseSpawn('researcher Investigate  retries -- do not edit'),{role:'researcher',context:'fresh',task:'Investigate  retries -- do not edit'});
   for(const task of ["What's the retry policy?","Don't edit anything",'"Unclosed task quotation is prose'])assert.equal(parseSpawn(`researcher ${task}`).task,task);
-  assert.deepEqual(parseSpawn('worker --name fix-auth --fork --cwd "/prepared worktree" --base abc -- Fix "auth"\nwithout changing scope'),{role:'worker',context:'fork',name:'fix-auth',cwd:'/prepared worktree',base:'abc',task:'Fix "auth"\nwithout changing scope'});
-  for(const input of ['worker --cwd','reviewer --unknown x','reviewer --name a --name b','worker --cwd "unclosed'])assert.throws(()=>parseSpawn(input));
+  assert.deepEqual(parseSpawn('worker --name fix-auth --fork -- Fix "auth"\nwithout changing scope'),{role:'worker',context:'fork',name:'fix-auth',task:'Fix "auth"\nwithout changing scope'});
+  for(const input of ['worker --cwd /tmp/work --base abc','worker --cwd','reviewer --unknown x','reviewer --name a --name b'])assert.throws(()=>parseSpawn(input),/spawn option|requires a value/);
   assert.equal(newAgentPath('researcher',['/root/researcher']),'/root/researcher-2');assert.equal(newAgentPath('researcher',[], 'explicit'),'/root/explicit');
   assert.throws(()=>newAgentPath('researcher',['/root/researcher'],'researcher'),/not be overwritten/);
   assert.throws(()=>newAgentPath('researcher',[], '/root/parent/child'),/immediate/);
@@ -57,10 +57,10 @@ test('guided role choice can open an existing conversation or create independent
   let valid=true;ctx.ui.select=async(_title,rows)=>{valid=false;return rows[0];};await assert.rejects(chooseTarget(ctx,'send',f.tree.list(),()=>valid),/session changed/i);
   await f.tree.suspend();
 });
-test('guided worker launch asks for prepared resources, never creates them',async()=>{
-  const replies=['/already prepared','a'.repeat(40)],calls=[];
-  const ctx={hasUI:true,ui:{select:async(_title,rows)=>rows[0],editor:async()=> 'bounded task',input:async title=>{calls.push(title);return replies.shift();}}};
-  const result=await prepareLaunch(ctx,{role:'worker',context:'fresh'},roles,[],()=>true);assert.equal(result.draft.cwd,'/already prepared');assert.equal(result.draft.base,'a'.repeat(40));assert.equal(calls.length,2);
+test('guided worker launch needs only a task and never asks for Git resources',async()=>{
+  const ctx={hasUI:true,ui:{select:async(_title,rows)=>rows[0],editor:async()=> 'bounded task',input:async()=>{throw new Error('unexpected workspace prompt');}}};
+  const result=await prepareLaunch(ctx,{role:'worker',context:'fresh'},roles,[],()=>true);
+  assert.deepEqual(result,{kind:'spawn',draft:{role:'worker',context:'fresh',task:'bounded task'}});
 });
 test('adding input to an already queued writer does not change its FIFO position',async()=>{
   const f=fixture();f.tree.mainGate('main-edit',true);await f.tree.spawn('/root',writer('first'));await f.tree.spawn('/root',writer('second'));

@@ -16,6 +16,8 @@ export interface Thread {
 	id: string;
 	role: Role;
 	writerStarted: boolean;
+	/** New writers share main's cwd. Older worktree records are quarantined. */
+	workspaceKind?: "shared" | "legacy-worktree";
 	/** Missing only on retained records created before context mode was persisted. */
 	contextMode?: "fresh" | "fork";
 	model: string;

@@ -32,16 +32,14 @@ export async function importTS(relative) {
 export const deferred = () => { let resolve, reject; const promise = new Promise((a,b)=>{resolve=a; reject=b;}); return {promise, resolve, reject}; };
 export async function flush() { for (let i=0; i<6; i++) await tick(); }
 export function fixture(overrides = {}, restored = []) {
-  const drivers = new Map(), notices = [], writes = [], leases = new Set();
+  const drivers = new Map(), notices = [], writes = [];
   let tree;
   const options = {
     settings: parseSettings({}), rootCwd: '/main',
     persist: records => writes.push(structuredClone(records)), notice: n => notices.push(n),
     resolve: (role,caller,model,thinking) => ({model:model??role.model??'fixture/test',thinking:thinking??role.thinking??'off'}),
     snapshot: () => [{role:'user',content:'parent snapshot',timestamp:1}],
-    prepare: async t => ({sessionFile:`/sessions/${t.id}.jsonl`,leaf:'initial',...(t.role.writer?{branch:'refs/heads/job',commonDir:'/git/common'}:{})}),
-    writerLease: t => { if (leases.has(t.cwd)) throw new Error('already owned'); leases.add(t.cwd); return ()=>leases.delete(t.cwd); },
-    acknowledgeLease: t => leases.delete(t.cwd),
+    prepare: async t => ({sessionFile:`/sessions/${t.id}.jsonl`,leaf:'initial'}),
     open: async (t, events, signal) => {
       const pending = deferred();
       const driver = {
@@ -57,9 +55,9 @@ export function fixture(overrides = {}, restored = []) {
     ...overrides,
   };
   tree = new AgentTree(options,restored);
-  return { tree, drivers, notices, writes, leases, async finish(path, text='done') {
+  return { tree, drivers, notices, writes, async finish(path, text='done') {
     const d=drivers.get(path); d.events.message({role:'assistant',content:[{type:'text',text}],usage:{input:2,output:3,cost:{total:.01}}}); d.pending.resolve(); await flush();
   }};
 }
 export const reader = (path, context='fresh') => ({path,role:'planner',task:'Inspect the assigned code',context});
-export const writer = path => ({path,role:'worker',task:'Implement one bounded change',cwd:`/worktrees/${path.replaceAll('/','-')}`,base:'a'.repeat(40)});
+export const writer = path => ({path,role:'worker',task:'Implement one bounded change'});

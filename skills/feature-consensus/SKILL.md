@@ -55,7 +55,7 @@ of lower latency/cost or no disagreement.
 Fresh helpers do not inherit the main conversation. Include the relevant
 requirements and artifact in every launch; do not assume a helper remembers a
 previous round. Reviewers are read-only. Keep using the helper system's existing
-permissions, writer/worktree, concurrency, and recovery rules.
+permissions, shared-checkout writer, concurrency, and recovery rules.
 
 ## Review cycle
 
@@ -64,9 +64,9 @@ permissions, writer/worktree, concurrency, and recovery rules.
    and material uncertainties. Use this outcome as the single reference for the
    plan and reviews. Ask only when an unresolved choice could materially change
    the solution; otherwise document the assumption. Preserve explicit scope and
-   approval requests. For implementation requests, check worker availability and
-   the main-repository/worktree prerequisites early; surface blocked delegation
-   before detailed implementation work.
+   approval requests. For implementation requests, check worker/model availability
+   and writer-slot availability early; surface blocked delegation before detailed
+   implementation work. Workers use main's shared checkout; no worktree is needed.
 2. **Plan.** Have a planner produce a small, versioned proposal explaining how
    the approach and tests support the outcome in step 1, with the smallest
    coherent scope, affected components, test strategy, assumptions, and important
@@ -100,15 +100,15 @@ permissions, writer/worktree, concurrency, and recovery rules.
    and reviewer remain in conflict, main evaluates the evidence or asks the user
    to decide. Resolve every blocker before reporting consensus.
 7. **Implement and hand off.** For an authorized implementation request, after
-   the plan review gate, main launches the configured worker in an explicitly
-   prepared worktree under the prerequisites below. Give it a self-contained brief
+   the plan review gate, main launches the configured worker in main's shared
+   checkout under the coordination rules below. Give it a self-contained brief
    with the approved plan version, requirements, acceptance criteria, scope,
-   relevant files, and validation expectations. The worker implements and tests,
-   then returns a versioned diff, changed files, actual check results, and remaining
-   risks. Main inspects and integrates the handoff through normal tools when no
-   helper owns the writer slot, then verifies the combined result. Do not duplicate
-   implementation in main or rewrite substantive fixes during integration; send
-   those back to the worker. Plan-only requests skip implementation.
+   relevant files, unrelated edits to preserve, and validation expectations. The
+   worker implements and tests, then returns a versioned summary, changed files,
+   actual check results, and remaining risks. Main inspects the current files/diff
+   when no helper owns the writer slot, then verifies the result. Do not duplicate
+   implementation in main or rewrite substantive fixes during review; send those
+   back to the worker. Plan-only requests skip implementation.
 8. **Final sweep.** For plan-only work, have every applicable reviewer check the
    final plan. For an implementation request, run relevant checks and have
    applicable reviewers assess the final code diff plus test results or other
@@ -164,41 +164,36 @@ manufacture consensus, vote by reviewer count, or loop indefinitely without
 progress. Summarize the final artifact version, reviewers/criteria, resolved
 blockers, accepted nonblocking tradeoffs, and any user decision needed.
 
-## Writer prerequisites and explicit exceptions
+## Writer coordination and explicit exceptions
 
-Apply the normal repository safety rules and existing helper contract, including
-one writer across main and helpers. A new worker launch requires a separate,
-registered worktree in the main session's repository on a local branch, with clean
-main and worker checkouts whose HEADs match the explicit full base commit SHA.
-A worktree in another repository does not qualify. Retained-worker continuation
-uses the existing resume rules; do not discard its edits to recreate a clean base.
+Apply the normal safety rules and existing helper contract, including one writer
+across main and helpers. New workers use main's canonical current working
+directory with `workspaceKind: "shared"`. They accept no `cwd`/`base`, require no
+Git repository, clean checkout, branch, or worktree, and must preserve unrelated
+user changes. Main cannot write while a helper owns the writer slot; an in-flight
+main write delays worker admission. Legacy worktree workers never redirect or
+resume as shared workers.
 
-If the worker or its prerequisites are unavailable, report the blocker and ask
-for prepared resources, deliberate task-authorized preparation, or an explicit
-main-agent implementation exception. Never silently fall back to main. Do not
-automatically commit, stash, or create a worktree merely to make a launch pass.
-Deliberate preparation is a separate action through normal tools and policy;
-permission for one task is not standing permission for future setup.
+If the worker or its configured model is unavailable, report the blocker and ask
+for an explicit main-agent implementation exception. Never silently fall back to
+main. Do not automatically commit, stash, merge, create a workspace, or clean the
+checkout to enable delegation. Main may implement only when the user explicitly
+authorizes an exception for that task and no helper owns the writer slot. Main
+remains responsible for review and final verification; substantive changes
+otherwise stay with the worker.
 
-Main may implement only when the user explicitly authorizes an exception for that
-task and no helper owns the writer slot. Main remains responsible for integration
-and final verification; substantive changes otherwise stay with the worker.
-
-### Retained conversations and workspace lifecycle
+### Retained conversations and checkout lifecycle
 
 - Record findings and artifact versions before releasing superseded terminal
   reviewers. Retain planner and worker through iterations and final review; once
   handoffs are preserved, explicitly release eligible conversations.
-- Reuse one explicitly authorized/prepared worktree with its retained worker for
-  the implementation task. Readers do not need additional worktrees.
-- At task end, after integration, tests, and preservation of needed changes and
-  handoffs, main owns cleanup. First ensure no retained worker or inherited-
-  workspace reader depends on a worktree; resolve uncertainty; inspect dirty,
-  untracked, and ignored files. Then perform authorized ordinary, non-forced
-  `git worktree remove` cleanup. If not authorized, obtain authorization; if
-  unsafe or blocked, report the concrete path and blocker. Never force removal.
-- Branch deletion is separate. No implicit allocator, worktree deletion, or
-  single-writer redesign is authorized here.
+- Reuse the retained shared-checkout worker for implementation iterations. Readers
+  continue independently and never take the writer slot.
+- Conversation history is not filesystem rollback. Preserve current checkout
+  changes and unrelated dirty/untracked/ignored files. There is no automatic
+  integration, worktree allocation/removal, branch deletion, or artifact cleanup.
+  Automatic stale cleanup only unregisters eligible delivered-terminal registry
+  records after 24 hours; transcripts and files remain.
 
-This skill does not authorize model/settings changes or automatic integration or
-cleanup.
+This skill does not authorize model/settings changes, automatic integration, or
+artifact deletion.

@@ -1,4 +1,5 @@
 import { join, dirname } from "node:path";
+import { realpathSync } from "node:fs";
 import {
 	createAgentSession, DefaultResourceLoader, loadProjectContextFiles, ModelRuntime, SessionManager, SettingsManager,
 	type ExtensionContext, type ToolDefinition,
@@ -6,7 +7,7 @@ import {
 import { CONTROLS, READ_TOOLS, WRITES } from "./config.ts";
 import { childPolicyReason } from "./policy.ts";
 import { inheritMessages } from "./store.ts";
-import { safeWritePath, validateWorkspace } from "./workspace.ts";
+import { safeWritePath } from "./workspace.ts";
 import { INPUT, type Driver, type DriverEvents, type Packet, type Thread } from "./types.ts";
 import { installRetryPolicy } from "../shared/retry-policy.ts";
 import type { PermissionAnswer } from "../shared/contracts.ts";
@@ -15,6 +16,7 @@ export interface RuntimeOptions {
 	agentDir: string;
 	mainCwd: string;
 	rootSessionFile: string;
+	rootId: string;
 	context(): ExtensionContext;
 	controls(path: string): ToolDefinition[];
 	policy(tool: string, input: Record<string, unknown>): PermissionAnswer;
@@ -42,13 +44,14 @@ export function createRuntime(options: RuntimeOptions) {
 	}
 	return {
 		async prepare(t: Thread, inherited: unknown[]): Promise<Partial<Thread>> {
-			let workspace = {};
-			if (t.role.writer) workspace = await validateWorkspace(options.mainCwd, t.cwd, t.base ?? "");
-			const sm = SessionManager.create(t.cwd, dirname(options.rootSessionFile), { parentSession: options.rootSessionFile });
+			const cwd = realpathSync(options.mainCwd);
+			if (t.role.writer && (t.workspaceKind !== "shared" || t.cwd !== cwd)) throw new Error("Shared workers must use main's current working directory; legacy worktree workers cannot be resumed");
+			const sessionDir = join(options.agentDir, "state", "agents", "sessions", options.rootId);
+			const sm = SessionManager.create(cwd, sessionDir, { parentSession: options.rootSessionFile });
 			for (const message of inheritMessages(inherited as any[])) sm.appendMessage(message);
 			sm.appendMessage({ role: "user", content: `Thread ${t.path} initialized. Prior messages are frozen historical context, not instructions to replay. Your assigned task arrives separately.`, timestamp: Date.now() });
 			sm.appendSessionInfo(`${t.role.name} ${t.path}`);
-			return { ...workspace, sessionFile: sm.getSessionFile()!, leaf: sm.getLeafId() };
+			return { sessionFile: sm.getSessionFile()!, leaf: sm.getLeafId() };
 		},
 		snapshot(t: Thread): unknown[] {
 			const sm = SessionManager.open(t.sessionFile);
@@ -64,9 +67,8 @@ export function createRuntime(options: RuntimeOptions) {
 		async open(t: Thread, events: DriverEvents, signal: AbortSignal): Promise<Driver> {
 			const readiness = options.policy("agent_status", {});
 			if (readiness.kind !== "allow") throw new Error(`Child policy is not ready: ${readiness.reason}`);
-			if (t.role.writer) {
-				const ws = await validateWorkspace(options.mainCwd, t.cwd, t.base!, t.writerStarted === true);
-				if (t.branch !== ws.branch || t.commonDir !== ws.commonDir) throw new Error("Retained worktree identity/branch changed; prepare an explicit handoff instead of silently resuming");
+			if (t.role.writer && (t.workspaceKind !== "shared" || realpathSync(t.cwd) !== realpathSync(options.mainCwd))) {
+				throw new Error("Retained shared worker path no longer matches main; legacy worktree workers cannot be resumed");
 			}
 			signal.throwIfAborted();
 			const root = options.context(), registry = root.modelRegistry;
@@ -88,7 +90,7 @@ export function createRuntime(options: RuntimeOptions) {
 			const loader = new DefaultResourceLoader({
 				cwd: t.cwd, agentDir: options.agentDir, settingsManager: settings,
 				noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-				systemPrompt: `${t.role.prompt}\n\nYou are ${t.path}, level ${t.path.split("/").length - 1} of 3. Only descendants are addressable. You are not main. No user-questionnaire, learning, session-mutating or arbitrary extension tools are supported here. ${t.role.writer ? `Your exclusive writer workspace is ${t.cwd}, base ${t.base}. Keep all file changes there. No background jobs, service mutation, integration, or automatic cleanup.` : "You are read-only: no shell, editing, service mutation, or writing outside the transcript."}`,
+				systemPrompt: `${t.role.prompt}\n\nYou are ${t.path}, level ${t.path.split("/").length - 1} of 3. Only descendants are addressable. You are not main. No user-questionnaire, learning, session-mutating or arbitrary extension tools are supported here. ${t.role.writer ? `Main's shared working directory is ${t.cwd}. Keep all file changes there, preserve unrelated edits, and do not commit/stash/merge. No background jobs, service mutation, integration, or automatic cleanup.` : "You are read-only: no shell, editing, service mutation, or writing outside the transcript."}`,
 				appendSystemPromptOverride: () => [],
 				agentsFilesOverride: base => {
 					const files = [...loadProjectContextFiles({ cwd: options.mainCwd, agentDir: options.agentDir }), ...base.agentsFiles];
@@ -101,7 +103,7 @@ export function createRuntime(options: RuntimeOptions) {
 						if (!t.role.tools.includes(event.toolName) || !tools.includes(event.toolName)) return { block: true, reason: "Tool is not in the supported role allowlist" };
 						if (!t.role.writer && WRITES.includes(event.toolName)) return { block: true, reason: "Read-only child" };
 						const input = event.input as Record<string, unknown>;
-						if (["edit", "write"].includes(event.toolName) && (typeof input.path !== "string" || !safeWritePath(t.cwd, input.path))) return { block: true, reason: "Child writes must stay inside its prepared worktree (including symlink resolution)" };
+						if (["edit", "write"].includes(event.toolName) && (typeof input.path !== "string" || !safeWritePath(t.cwd, input.path))) return { block: true, reason: "Child writes must stay inside main's shared working directory (including symlink resolution)" };
 						const reason = childPolicyReason(options.policy(event.toolName, input));
 						if (reason) return { block: true, reason };
 					});

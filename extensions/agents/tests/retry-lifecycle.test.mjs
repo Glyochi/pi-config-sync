@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentTree } from '../manager.ts';
 import { parseSettings } from '../config.ts';
-import { acquireLease } from '../workspace.ts';
 import { INPUT } from '../types.ts';
 import { sdk, flush } from './helpers.mjs';
 import { setup, assistant } from './runtime-fixture.mjs';
@@ -11,38 +10,36 @@ const success=()=>assistant([{type:'text',text:'handoff'}]);
 async function until(predicate) { for(let i=0;i<400;i++){if(predicate())return;await new Promise(r=>setTimeout(r,3));}throw new Error('Fixture condition timed out'); }
 async function managed(t,script,writer=false,delay=10) {
   const f=await setup(t,script,writer,{delay});f.driver.dispose();
-  const notices=[],consumed=[],activity=[];let runs=0,leases=0,releases=0,onActivity=()=>{},durable=[];
+  const notices=[],consumed=[],activity=[];let runs=0,onActivity=()=>{},durable=[];
   const options={settings:parseSettings({}),rootCwd:f.main,persist(records){durable=structuredClone(records);},notice:n=>notices.push(n),resolve:()=>({model:'agents-fixture/test',thinking:'off'}),snapshot:()=>[],prepare:f.runner.prepare,
     async open(thread,events,signal) {
       const d=await f.runner.open(thread,{...events,consumed(ids,leaf){consumed.push(...ids);events.consumed(ids,leaf);},activity(s){activity.push(s);events.activity(s);onActivity(s);}},signal);
       return {...d,async run(packets){runs++;return d.run(packets);}};
     },
-    writerLease(thread){leases++;const release=acquireLease(f.agentDir,`worktree:${thread.cwd}`);return ()=>{releases++;release();};},
   };
   const tree=new AgentTree(options);t.after(()=>tree.suspend());
-  const launch=path=>tree.spawn('/root',{path,role:writer?'worker':'reviewer',task:'one original assignment',context:'fresh',...(writer?{cwd:f.cwd,base:f.thread.base}:{})});
-  return {...f,tree,options,notices,consumed,activity,launch,durable:()=>structuredClone(durable),onActivity(callback){onActivity=callback;},counts:()=>({runs,leases,releases})};
+  const launch=path=>tree.spawn('/root',{path,role:writer?'worker':'reviewer',task:'one original assignment',context:'fresh'});
+  return {...f,tree,options,notices,consumed,activity,launch,durable:()=>structuredClone(durable),onActivity(callback){onActivity=callback;},counts:()=>({runs})};
 }
 
-test('real native retry holds active writer/lease, queues competing writer, blocks main; then safely releases once with one notice',async t=>{
+test('real native retry holds the writer slot, queues competing writer, blocks main; then safely releases once with one notice',async t=>{
   let n=0,release;const gate=new Promise(resolve=>release=resolve);
   const f=await managed(t,async(_ctx,_n,options)=>{if(++n===1)return failure();await Promise.race([gate,new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))]);return success();},true,80);
   await f.launch('writer');await until(()=>f.activity.some(s=>s.startsWith(`Retry 1/${Number.MAX_SAFE_INTEGER}`)));
-  assert.equal(f.tree.get('/root','writer').state,'running');assert.deepEqual(f.counts(),{runs:1,leases:1,releases:0});
+  assert.equal(f.tree.get('/root','writer').state,'running');assert.deepEqual(f.counts(),{runs:1});
   assert.match(f.tree.mainGate('main-write',true),/Writer ownership/);
-  assert.throws(()=>acquireLease(f.agentDir,`worktree:${f.cwd}`),/already owned/);
   await f.launch('queued');assert.equal(f.tree.get('/root','queued').state,'queued');await f.tree.stop('/root','queued');release();
   await until(()=>f.tree.get('/root','writer').state==='completed');
-  assert.equal(f.requests.length,2);assert.deepEqual(f.counts(),{runs:1,leases:1,releases:1});
+  assert.equal(f.requests.length,2);assert.deepEqual(f.counts(),{runs:1});
   assert.equal(f.notices.filter(n=>n.path==='/root/writer').length,1);assert.equal(f.consumed.length,1);
-  assert.equal(f.tree.mainGate('main-after',true),undefined);f.tree.mainDone('main-after');acquireLease(f.agentDir,`worktree:${f.cwd}`)();
+  assert.equal(f.tree.mainGate('main-after',true),undefined);f.tree.mainDone('main-after');
   const thread=f.tree.get('/root','writer');assert.equal(thread.inputTokens,20);assert.equal(thread.outputTokens,4);
 });
 
 test('permanent provider rejection is failed once without task replay/auto restart; explicit steering resumes',async t=>{
   let recover=false;const f=await managed(t,()=>recover?success():{...failure(),errorMessage:'401 Unauthorized'});await f.launch('failed');
   await until(()=>f.tree.get('/root','failed').state==='failed');
-  assert.equal(f.requests.length,1);assert.deepEqual(f.counts(),{runs:1,leases:0,releases:0});assert.equal(f.notices.length,1);assert.equal(f.notices[0].state,'failed');assert.equal(f.consumed.length,1);
+  assert.equal(f.requests.length,1);assert.deepEqual(f.counts(),{runs:1});assert.equal(f.notices.length,1);assert.equal(f.notices[0].state,'failed');assert.equal(f.consumed.length,1);
   await flush();assert.equal(f.requests.length,1);
   const restored=new AgentTree(f.options,f.tree.list());await flush();assert.equal(f.requests.length,1);assert.equal(restored.get('/root','failed').state,'failed');await restored.suspend();
   recover=true;await f.tree.steer('/root','failed','Inspect the failure and try this follow-up');await until(()=>f.tree.get('/root','failed').state==='completed');
@@ -68,20 +65,19 @@ test('steering and descendant result accepted during native backoff are each con
   assert.match(JSON.stringify(f.requests),/Agent \/root\/worker\/review/);
 });
 
-test('stop during native writer backoff releases safe lease, interrupted retry checkpoint restores paused/uncertain without requests',async t=>{
+test('stop during native writer backoff releases the safe writer slot, interrupted retry checkpoint restores paused/uncertain without requests',async t=>{
   const f=await managed(t,()=>failure(),true,1000);await f.launch('writer');await until(()=>f.activity.some(s=>s.startsWith(`Retry 1/${Number.MAX_SAFE_INTEGER}`)));
   const checkpoint=f.tree.list();const restored=new AgentTree(f.options,checkpoint);await flush();
   assert.equal(restored.get('/root','writer').state,'paused');assert.equal(restored.get('/root','writer').uncertain,true);assert.equal(f.requests.length,1);
   assert.match(restored.mainGate('blocked',true),/Writer ownership/);await restored.suspend();
-  await f.tree.stop('/root','writer');assert.equal(f.requests.length,1);assert.equal(f.tree.get('/root','writer').state,'stopped');assert.deepEqual(f.counts(),{runs:1,leases:1,releases:1});assert.equal(f.notices.length,1);
-  acquireLease(f.agentDir,`worktree:${f.cwd}`)();
+  await f.tree.stop('/root','writer');assert.equal(f.requests.length,1);assert.equal(f.tree.get('/root','writer').state,'stopped');assert.deepEqual(f.counts(),{runs:1});assert.equal(f.notices.length,1);
 });
 
-test('uncertain shell stop during a retried writer keeps the real lease and requires manual inspection',async t=>{
+test('uncertain shell stop during a retried writer keeps the writer hold and requires manual inspection',async t=>{
   const f=await managed(t,(_ctx,n)=>n===1?failure():assistant([{type:'toolCall',id:'shell-after-retry',name:'bash',arguments:{command:'sleep 3'}}],'toolUse'),true);
   await f.launch('writer');await until(()=>f.activity.includes('Tool: bash'));await f.tree.stop('/root','writer');
-  assert.equal(f.requests.length,2);assert.equal(f.tree.get('/root','writer').uncertain,true);assert.deepEqual(f.counts(),{runs:1,leases:1,releases:0});
-  assert.throws(()=>acquireLease(f.agentDir,`worktree:${f.cwd}`),/already owned/);assert.match(f.tree.mainGate('blocked',true),/Writer ownership/);
+  assert.equal(f.requests.length,2);assert.equal(f.tree.get('/root','writer').uncertain,true);assert.deepEqual(f.counts(),{runs:1});
+  assert.match(f.tree.mainGate('blocked',true),/Writer ownership/);
   await assert.rejects(f.tree.steer('/root','writer','do not auto acknowledge'),/inspect processes/);assert.equal(f.notices.length,1);
 });
 
@@ -107,16 +103,15 @@ test('permanent terminal request retains steering and descendant result for expl
   const pending=f.tree.get('/root','worker').pending;
   assert.deepEqual(pending.map(p=>p.kind).sort(),['result','steer']);
   const ids=pending.map(p=>p.id).sort();
-  assert.equal(attempts,finalAttempt);assert.deepEqual(f.counts(),{runs:2,leases:1,releases:0});
+  assert.equal(attempts,finalAttempt);assert.deepEqual(f.counts(),{runs:2});
   assert.match(f.tree.mainGate('held-during-final',true),/Writer ownership/);
   release();await until(()=>['failed','completed'].includes(f.tree.get('/root','worker').state));
   assert.equal(f.tree.get('/root','worker').state,'failed');assert.equal(attempts,finalAttempt);
   assert.deepEqual(f.tree.get('/root','worker').pending.map(p=>p.id).sort(),ids);
   assert.deepEqual(f.durable().find(thread=>thread.path==='/root/worker').pending.map(p=>p.id).sort(),ids);
   assert.equal(f.notices.filter(n=>n.path==='/root/worker').length,1);
-  assert.deepEqual(f.counts(),{runs:2,leases:1,releases:1});
+  assert.deepEqual(f.counts(),{runs:2});
   assert.equal(f.tree.mainGate('safe-after-failure',true),undefined);f.tree.mainDone('safe-after-failure');
-  acquireLease(f.agentDir,`worktree:${f.cwd}`)();
   const file=f.tree.get('/root','worker').sessionFile;
   const nativeIds=()=>sdk.SessionManager.open(file).getBranch().filter(e=>e.type==='custom_message'&&e.customType===INPUT).flatMap(e=>e.details.ids);
   const last=sdk.SessionManager.open(file).buildSessionContext().messages.findLast(m=>m.role==='assistant');
@@ -132,7 +127,7 @@ test('permanent terminal request retains steering and descendant result for expl
   }
   assert.equal(new Set(nativeIds()).size,nativeIds().length);
   assert.equal(f.notices.filter(n=>n.path==='/root/worker').length,2);
-  assert.deepEqual(f.counts(),{runs:3,leases:2,releases:2});
+  assert.deepEqual(f.counts(),{runs:3});
 });
 
 test('intermediate retryable active-request error preserves queued steering and descendant result for successful recovery',async t=>{
@@ -156,5 +151,5 @@ test('intermediate retryable active-request error preserves queued steering and 
   const file=f.tree.get('/root','worker').sessionFile;
   const nativeIds=sdk.SessionManager.open(file).getBranch().filter(e=>e.type==='custom_message'&&e.customType===INPUT).flatMap(e=>e.details.ids);
   for(const id of ids) { assert.equal(nativeIds.filter(value=>value===id).length,1);assert.equal(f.consumed.filter(value=>value===id).length,1); }
-  assert.equal(f.notices.filter(n=>n.path==='/root/worker').length,1);assert.deepEqual(f.counts(),{runs:2,leases:1,releases:1});
+  assert.equal(f.notices.filter(n=>n.path==='/root/worker').length,1);assert.deepEqual(f.counts(),{runs:2});
 });

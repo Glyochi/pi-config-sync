@@ -1,0 +1,181 @@
+{
+  "ask_user_question": {
+    "label": "Ask User Question",
+    "description": "Ask the user one or more structured questions during execution. Use when you need to:\n1. Gather user preferences or requirements\n2. Clarify ambiguous instructions\n3. Get decisions on implementation choices as you work\n4. Offer choices to the user about what direction to take\n\nUsage notes:\n- Users can type a custom answer via the automatically appended \"Type something.\" row on every question or press Esc to abandon the questionnaire. Do NOT author \"Other\" or \"Type something.\" labels yourself — reserved labels are rejected at runtime.\n- Use multiSelect: true when multiple answers are valid. The \"Type something.\" row is available on every question, including when options carry a `preview`; in preview mode it expands to the full pane width while typing so the custom answer is not cramped into the narrow options column.\n- If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label.\n\nPreview feature:\nUse the optional `preview` field on options when presenting concrete artifacts that users need to visually compare:\n- ASCII mockups of UI layouts or components\n- Code snippets showing different implementations\n- Diagram variations\n- Configuration examples\n\nPreview content is rendered as markdown in a monospace box. Multi-line text with newlines is supported. When any option has a preview, the UI switches to a side-by-side layout with a vertical option list on the left and preview on the right. Do not use previews for simple preference questions where labels and descriptions suffice. Note: previews are only supported for single-select questions (not multiSelect).",
+    "promptSnippet": "Ask the user up to 4 structured questions (2-4 options each) when requirements are ambiguous",
+    "promptGuidelines": [
+      "Use ask_user_question whenever the user's request is underspecified and you cannot proceed without concrete decisions — you can ask up to 4 questions per invocation.",
+      "Each question MUST have 2-4 options. Every option requires a concise label (1-5 words) and a description explaining what the choice means or its trade-offs. The user can additionally type a custom answer via the automatically appended \"Type something.\" row on every question, or press Esc to abandon the questionnaire. Do NOT author \"Other\" or \"Type something.\" labels yourself — reserved labels are rejected at runtime.",
+      "Set multiSelect: true when multiple answers are valid. Provide an options[].preview markdown string when an option benefits from richer side-by-side context (mockups, code snippets, diagrams, configs) — single-select only. The \"Type something.\" row is appended to every question; in preview mode it expands to the full pane width while typing so the custom answer is not cramped into the narrow options column. If you recommend a specific option, make that the first option and append \"(Recommended)\" to its label.",
+      "Do not stack multiple ask_user_question calls back-to-back — group all clarifying questions into one invocation."
+    ],
+    "parameters": {
+      "type": "object",
+      "required": [
+        "questions"
+      ],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "question",
+              "header",
+              "options"
+            ],
+            "properties": {
+              "question": {
+                "type": "string",
+                "description": "The complete question to ask the user. Should be clear, specific, and end with a question mark. Example: \"Which library should we use for date formatting?\" If multiSelect is true, phrase it accordingly, e.g. \"Which features do you want to enable?\""
+              },
+              "header": {
+                "type": "string",
+                "maxLength": 16,
+                "description": "MAX 16 CHARACTERS — hard limit, requests over the limit are rejected. Very short chip/tag shown next to the question. Examples: \"Auth method\", \"Library\", \"Approach\"."
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "description"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "maxLength": 60,
+                      "description": "MAX 60 CHARACTERS — hard limit, requests over the limit are rejected. The display text for this option that the user will see and select. Should be concise (1-5 words) and clearly describe the choice."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "Explanation of what this option means or what will happen if chosen. Useful for providing context about trade-offs or implications."
+                    },
+                    "preview": {
+                      "type": "string",
+                      "description": "Optional preview content rendered when this option is focused. Use for mockups, code snippets, or visual comparisons that help users compare options. See the tool description for the expected content format."
+                    }
+                  }
+                },
+                "minItems": 2,
+                "maxItems": 4,
+                "description": "The available choices for this question. Must have 2-4 options. Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled). The 'Type something.' row is appended automatically — do NOT author it."
+              },
+              "multiSelect": {
+                "type": "boolean",
+                "default": false,
+                "description": "Set to true to allow the user to select multiple options instead of just one. Use when choices are not mutually exclusive."
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 4,
+          "description": "Questions to ask the user (1-4 questions)"
+        }
+      }
+    }
+  },
+  "learn_quiz": {
+    "label": "Learn quiz",
+    "description": "Only during an explicitly requested lesson or quiz: ask the user a GRADED question with a known correct answer, then instantly grade and give feedback. Unlike ask_user_question (which collects preferences/decisions with no right answer), learn_quiz always has a correct answer supplied by you, marks the user's selection right/wrong (✓/✗), reveals the correct answer, and can show an explanation. Use it to (1) assess what the learner already understands before teaching, and (2) run tight practice/retrieval loops after explaining, or probe understanding whenever you're unsure they've got it. Options-only: single-select or multi-select, plus an automatic 'I don't know' choice so the user can signal a genuine gap instead of guessing. An always-present optional note field (Tab to focus it) lets the user attach a free-text note to ANY answer; it reaches you only when non-empty. No free-text answers — for non-graded questions use ask_user_question instead.",
+    "promptSnippet": "During a requested lesson/quiz only: ask a graded question with a correct answer and explanation. Normal coding explanations must not trigger quizzes.",
+    "promptGuidelines": [
+      "Use learn_quiz only when the user explicitly asks for a lesson, assessment, practice, or quiz; never turn an ordinary explanation into a quiz. Use /skill:learn-teach for the opt-in teaching workflow.",
+      "learn_quiz is GRADED; ask_user_question is not. Within a requested lesson, if the question has a correct answer, use learn_quiz. For a preference, decision, or open-ended input, use ask_user_question.",
+      "correctAnswer is REQUIRED and is the option value, not a position number. Single-select: one string (e.g. \"mercury\"). Multi-select: an array of strings (e.g. [\"belize\", \"niue\"]).",
+      "Always pass the option's `value` string as correctAnswer — it is self-checking and prevents miscounting positions. A value that matches no option is a hard error.",
+      "explanation is REQUIRED — always say why the correct answer is correct.",
+      "Multi-select is graded as an exact-set match: the user is correct only if they select every correct option and no incorrect ones.",
+      "There is no free-text mode. An 'I don't know' choice is ALWAYS added automatically — provide ONLY the real, gradable options (at least two). Never add your own uncertainty/opt-out option like 'I don't know', 'I'm not sure', or 'Not sure'; that is handled for you and a manual one would be redundant or gradable-as-wrong.",
+      "If a result comes back as dontKnow, the user honestly did not know and did NOT guess — treat it as a genuine knowledge gap to teach into, not as a wrong answer.",
+      "Any answer (right, wrong, or 'I don't know') may carry an optional free-text `note` the user typed in the always-present note field. When present it reflects what they were thinking or unsure about — read it and let it steer your follow-up. It is omitted entirely when empty.",
+      "Treat each wrong answer (distractor) as a diagnostic probe, not just filler: make it a specific, believable mistake the user might actually hold — a common misconception, or an adjacent/easily-confused concept — so that WHICH wrong answer they pick reveals WHICH nuance of their understanding is off. You learn far more from a targeted wrong choice than from a binary right/wrong, and the choice tells you exactly which gap to teach into next (and what the explanation should address).",
+      "Guardrail: every distractor must be unambiguously wrong on the intended reading — tempting, but a real error, not a defensible alternative. Don't drift into trick questions.",
+      "Anti-guessing hygiene: don't let the correct answer stand out by form (longest, most precise, most hedged, or the only one in the right format). Keep options similar in length, specificity, and phrasing so it can't be picked from shape alone.",
+      "Set multiSelect: true only when more than one option is correct.",
+      "Options are shuffled before display by default, so don't worry about which position you list the correct answer in. Set shuffle: false only when option order is meaningful (ordered values, or an 'All/None of the above' option that must stay last).",
+      "To probe nuance, ask several quick quiz questions and adapt each one based on the previous answers, rather than writing one giant question.",
+      "Don't leak the answer through formatting: keep option phrasing/length even and don't hint which is correct."
+    ],
+    "parameters": {
+      "type": "object",
+      "required": [
+        "question",
+        "options",
+        "correctAnswer",
+        "explanation"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "description": "The single quiz question to ask. Ask exactly one question per tool call."
+        },
+        "details": {
+          "type": "string",
+          "description": "Optional extra context or instructions shown under the question."
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "Display label for the answer option."
+              },
+              "value": {
+                "type": "string",
+                "description": "Optional machine-readable value returned for the option. Defaults to the label."
+              },
+              "description": {
+                "type": "string",
+                "description": "Optional extra detail shown below the option."
+              }
+            }
+          },
+          "description": "The answer options (2 or more). Options only — there is no free-text mode. Give each option a stable `value`; you reference the correct one by that value in correctAnswer.",
+          "minItems": 2,
+          "maxItems": 8
+        },
+        "multiSelect": {
+          "type": "boolean",
+          "description": "Set to true when more than one option is correct and the user must select all of them."
+        },
+        "correctAnswer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "REQUIRED. The correct answer as the option value(s) — the `value` field of the option you intend. Single-select: a single string (e.g. \"mercury\"). Multi-select: an array of strings (e.g. [\"belize\", \"niue\"]); the user is only correct if their selection matches this set exactly. Always pass the value, not a position number — this is self-checking and prevents miscounting."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "REQUIRED. Explanation revealed AFTER the user answers (shown whether they got it right or wrong). Use it to reinforce why the correct answer is correct.",
+          "minLength": 1
+        },
+        "shuffle": {
+          "type": "boolean",
+          "description": "Defaults to true: options are randomly reordered before display so the correct answer isn't always in the same position. Set to false only when option order is meaningful (e.g. ordered numeric values, or an 'All/None of the above' option that must stay last)."
+        }
+      }
+    },
+    "executionMode": "sequential",
+    "exposure": "model-only",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  }
+}

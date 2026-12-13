@@ -1,0 +1,105 @@
+{
+	"name": "pi-questionnaire-toolkit",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Self-contained preference questionnaire and graded quiz tools with shared session lifecycle and display-only inline math.",
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"rpiv"
+	],
+	"type": "module",
+	"exports": {
+		".": "./index.ts",
+		"./events": "./events.ts"
+	},
+	"license": "UNLICENSED",
+	"author": "juicesharp",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/juicesharp/rpiv-mono.git",
+		"directory": "packages/rpiv-ask-user-question"
+	},
+	"homepage": "https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-ask-user-question#readme",
+	"bugs": {
+		"url": "https://github.com/juicesharp/rpiv-mono/issues"
+	},
+	"scripts": {
+		"test": "node --experimental-strip-types --test tests/*.test.mjs"
+	},
+	"files": [
+		"ask-user-question.ts",
+		"adapters/learn-quiz.ts",
+		"engine/session-shell.ts",
+		"engine/quiz-ui.ts",
+		"engine/policies/quiz/policy.ts",
+		"rpc-fallback.ts",
+		"config.ts",
+		"events.ts",
+		"index.ts",
+		"reconcile.ts",
+		"LICENSE",
+		"NOTICE.md",
+		"VALIDATION.md",
+		"locales/",
+		"docs/",
+		"!docs/*.png",
+		"!docs/*.jpg",
+		"!docs/*.svg",
+		"README.md",
+		"workflow/build-questionnaire.ts",
+		"workflow/external-editor.ts",
+		"workflow/i18n-bridge.ts",
+		"workflow/key-router.ts",
+		"workflow/questionnaire-session.ts",
+		"workflow/row-intent.ts",
+		"workflow/selectors/contract.ts",
+		"workflow/selectors/derivations.ts",
+		"workflow/selectors/focus.ts",
+		"workflow/selectors/projections.ts",
+		"workflow/state-reducer.ts",
+		"workflow/state.ts",
+		"tool/format-answer.ts",
+		"tool/normalize-params.ts",
+		"tool/response-envelope.ts",
+		"tool/types.ts",
+		"tool/validate-questionnaire.ts",
+		"view/component-binding.ts",
+		"view/components/inline-input.ts",
+		"view/components/multi-select-view.ts",
+		"view/components/option-list-view.ts",
+		"view/components/preview/markdown-content-cache.ts",
+		"view/components/preview/preview-block-renderer.ts",
+		"view/components/preview/preview-box-renderer.ts",
+		"view/components/preview/preview-layout-decider.ts",
+		"view/components/preview/preview-pane.ts",
+		"view/components/submit-picker.ts",
+		"view/components/tab-bar.ts",
+		"view/components/wrapping-select.ts",
+		"view/dialog-builder.ts",
+		"view/props-adapter.ts",
+		"view/stateful-view.ts",
+		"view/tab-components.ts",
+		"view/tab-content-strategy.ts",
+		"view/inline-math.ts",
+		"vendor/rpiv-config/ask-user-config.ts",
+		"vendor/rpiv-config/LICENSE"
+	],
+	"pi": {
+		"image": "https://raw.githubusercontent.com/juicesharp/rpiv-mono/main/packages/rpiv-ask-user-question/docs/cover.png",
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"peerDependencies": {
+		"@juicesharp/rpiv-i18n": "*",
+		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-tui": "*",
+		"typebox": "*"
+	},
+	"peerDependenciesMeta": {
+		"@juicesharp/rpiv-i18n": {
+			"optional": true
+		}
+	}
+}

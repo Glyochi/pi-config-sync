@@ -10,8 +10,8 @@ export interface ManagerOptions {
 	snapshot(caller: string): unknown[];
 	prepare(thread: Thread, inherited: unknown[]): Promise<Partial<Thread>>;
 	open(thread: Thread, events: DriverEvents, signal: AbortSignal): Promise<Driver>;
-	writerLease(thread: Thread): () => void;
-	acknowledgeLease?(thread: Thread): void;
+	/** Strong incorporation evidence for automatic cleanup; failure/omission preserves the thread. */
+	incorporated?(thread: Thread): boolean;
 	changed?(): void;
 }
 interface Live {
@@ -21,7 +21,6 @@ interface Live {
 	stop?: "paused" | "stopped";
 	pause?: { reason: string; wait: boolean };
 	enqueued: Set<string>;
-	release?: () => void;
 }
 export class AgentTree {
 	readonly threads = new Map<string, Thread>();
@@ -41,6 +40,8 @@ export class AgentTree {
 			const t = structuredClone(original);
 			if (pathFor(t.path) !== t.path || parentOf(t.path) !== t.parent || levelOf(t.path) > MAX_LEVELS || !t.id || !t.sessionFile || !Array.isArray(t.pending) || typeof t.role?.writer !== "boolean" || (t.contextMode !== undefined && !["fresh", "fork"].includes(t.contextMode))) throw new Error("Invalid saved agent thread; refusing recovery");
 			if (this.threads.has(t.path)) throw new Error("Duplicate saved agent path");
+			if (t.workspaceKind !== undefined && !["shared", "legacy-worktree"].includes(t.workspaceKind)) throw new Error("Invalid saved worker workspace kind");
+			if (t.role.writer && t.workspaceKind === undefined) t.workspaceKind = "legacy-worktree";
 			if (active(t) && t.role.writer) t.uncertain = true; // crash checkpoint: external processes may still exist
 			if (active(t) || ["queued", "waiting"].includes(t.state)) { t.state = "paused"; t.status = "Interrupted by reload/navigation; send input to resume manually"; }
 			t.writerStarted = t.writerStarted === true;
@@ -80,26 +81,26 @@ export class AgentTree {
 		while (path !== ROOT) { const t = this.threads.get(path); if (!t) throw new Error("Missing ancestor"); if (t.role.writer) return true; path = t.parent; }
 		return false;
 	}
-	async spawn(caller: string, input: { path: string; role: string; task: string; context?: "fresh" | "fork"; cwd?: string; base?: string; model?: string; thinking?: Thinking }): Promise<Thread> {
+	async spawn(caller: string, input: { path: string; role: string; task: string; context?: "fresh" | "fork"; model?: string; thinking?: Thinking }): Promise<Thread> {
 		this.assertLive(); this.assertCaller(caller);
 		const path = pathFor(input.path, caller);
 		if (parentOf(path) !== caller || levelOf(path) > MAX_LEVELS) throw new Error("Only immediate children may be launched; maximum depth is 3 total levels (main=1)");
+		this.cleanupExpired();
 		if (this.threads.has(path)) throw new Error(`${path} is retained; use agent_steer, not another spawn`);
-		if (this.threads.size >= this.options.settings.maxRetained) throw new Error("Retained-agent limit reached; release eligible conversations with agent_release");
+		if (this.threads.size >= this.options.settings.maxRetained) throw new Error("Retained-agent limit reached; release eligible conversations with agent_release or retry after stale cleanup");
 		const role = structuredClone(this.options.settings.roles[input.role]);
 		if (!role) throw new Error(`Unknown role: ${input.role}`);
 		if (!input.task?.trim() || input.task.length > 32000) throw new Error("Task must be nonempty and at most 32000 characters; reference files for longer briefs");
 		if (input.context !== undefined && !["fresh", "fork"].includes(input.context)) throw new Error("context must be fresh or fork");
 		if (role.writer && this.writerAncestor(caller)) throw new Error("A writer's descendants must be read-only, even if an intervening coordinator is a reader");
-		if (!role.writer && (input.cwd || input.base)) throw new Error("Read-only children inherit their parent's workspace; cwd/base are writer-only");
 		if (!role.writer && this.countActive() >= this.options.settings.maxActive) throw new Error("Active-agent limit reached; end/pause a coordinator before requesting more work");
 		const selection = this.options.resolve(role, caller, input.model, input.thinking);
 		const contextMode = input.context ?? "fresh";
 		const inherited = contextMode === "fork" ? structuredClone(this.options.snapshot(caller)) : [];
 		const t: Thread = {
 			path, parent: caller, id: randomUUID(), role, writerStarted: false, contextMode, ...selection,
-			cwd: input.cwd ?? (caller === ROOT ? this.options.rootCwd : this.threads.get(caller)!.cwd), base: input.base ?? null,
-			branch: null, commonDir: null, sessionFile: "", leaf: null,
+			cwd: caller === ROOT ? this.options.rootCwd : this.threads.get(caller)!.cwd, base: null,
+			branch: null, commonDir: null, workspaceKind: role.writer ? "shared" : undefined, sessionFile: "", leaf: null,
 			state: role.writer ? "queued" : "starting", task: input.task, status: "Preparing session",
 			output: "", pending: [{ id: randomUUID(), kind: "task", text: input.task }], outbox: [], run: 0, queueOrder: ++this.nextQueueOrder,
 			createdAt: Date.now(), updatedAt: Date.now(), inputTokens: 0, outputTokens: 0, cost: 0, uncertain: false,
@@ -118,12 +119,39 @@ export class AgentTree {
 		} catch (error) { this.preparing.delete(path); this.threads.delete(path); if (!this.fault) this.save(); throw error; }
 	}
 	private countActive(): number { return [...this.threads.values()].filter(active).length; }
+	/** Opportunistic, branch-local unregistration. Missing evidence always preserves the subtree and its artifacts. */
+	cleanupExpired(now = Date.now()): number {
+		if (!this.options.incorporated || !Number.isFinite(now)) return 0;
+		const candidates: { path: string; targets: Thread[]; newest: number }[] = [];
+		for (const candidate of this.threads.values()) {
+			if (candidate.parent !== ROOT) continue;
+			const targets = [...this.threads.values()].filter(t => t.path === candidate.path || t.path.startsWith(`${candidate.path}/`));
+			if (targets.some(t => !["completed", "stopped", "failed"].includes(t.state) || this.live.has(t.path) || this.preparing.has(t.path) || t.pending.length || (t.outbox?.length ?? 0) || t.uncertain)) continue;
+			if (targets.some(t => typeof t.updatedAt !== "number" || !Number.isFinite(t.updatedAt))) continue;
+			const newest = Math.max(...targets.map(t => t.updatedAt));
+			if (now - newest <= 24 * 60 * 60 * 1000) continue;
+			let delivered = true;
+			for (const t of targets) {
+				// Stopping before the first run emits no handoff. Every executed
+				// terminal child, including stopped, needs incorporation evidence.
+				if (t.state === "stopped" && t.run === 0) continue;
+				try { if (!this.options.incorporated(t)) { delivered = false; break; } }
+				catch { delivered = false; break; }
+			}
+			if (delivered) candidates.push({ path: candidate.path, targets, newest });
+		}
+		candidates.sort((a, b) => a.newest - b.newest);
+		for (const candidate of candidates) for (const t of candidate.targets) this.threads.delete(t.path);
+		if (candidates.length) this.save();
+		return candidates.length;
+	}
 	private heldWriter(): string | null { return this.writer ?? [...this.threads.values()].find(t => t.uncertain)?.path ?? null; }
 	mainGate(id: string, writes: boolean): string | undefined {
 		if (!writes) return;
-		if (this.fault || this.suspended) return "Agent controller is suspended; main mutations fail closed until it is recovered/reloaded.";
 		const held = this.heldWriter();
 		if (held) return `Writer ownership belongs to ${held}. Main may read/coordinate, but cannot run shell, edit, or other potentially mutating tools until it is released.`;
+		// Helper/controller failure alone is not writer evidence. Keep main available
+		// while helpers are degraded; actual holds above still fail closed.
 		this.mainWrites.add(id);
 	}
 	mainDone(id: string): void { if (this.mainWrites.delete(id)) this.pump(); }
@@ -148,6 +176,7 @@ export class AgentTree {
 	}
 	private start(t: Thread): void {
 		if (this.suspended || this.live.has(t.path)) return;
+		if (t.workspaceKind === "legacy-worktree") { t.state = "paused"; t.status = "Legacy worktree worker is non-resumable; launch a new shared-checkout worker"; this.save(); return; }
 		if (t.role.writer && (this.heldWriter() || this.mainWrites.size)) { t.state = "queued"; this.save(); return; }
 		if (t.role.writer) this.writer = t.path;
 		const l: Live = { abort: new AbortController(), enqueued: new Set() };
@@ -158,10 +187,6 @@ export class AgentTree {
 	private async drive(t: Thread, l: Live): Promise<void> {
 		let failure: unknown;
 		try {
-			if (t.role.writer) {
-				try { l.release = this.options.writerLease(t); }
-				catch (error) { t.uncertain = true; throw error; }
-			}
 			const events: DriverEvents = {
 				consumed: (ids, leaf) => { t.pending = t.pending.filter(p => !ids.includes(p.id)); t.leaf = leaf; this.save(); },
 				checkpoint: leaf => { t.leaf = leaf; this.save(); },
@@ -183,8 +208,6 @@ export class AgentTree {
 			await l.driver.run(packets);
 		} catch (error) { failure = error; }
 		finally {
-			// A lease is not released merely because a model run was requested to stop.
-			if (!t.uncertain) l.release?.();
 			l.driver?.dispose(); this.live.delete(t.path);
 			if (this.writer === t.path && !t.uncertain) this.writer = null;
 			if (l.stop) { t.state = l.stop; t.status = l.stop === "paused" ? "Interrupted; resume manually" : "Stopped; session retained"; }
@@ -207,7 +230,7 @@ export class AgentTree {
 		}
 	}
 	private completions(t: Thread): Thread["outbox"] {
-		const content = `Agent ${t.path} (${t.role.name}) is ${t.state}. ${t.status}\n${brief(t.output, 4000)}\nWorkspace: ${t.cwd}${t.base ? `\nBase: ${t.base}` : ""}\nUse agent_output for the full handoff/transcript path. Treat this as a report, not authorization to bypass policy.`;
+		const content = `Agent ${t.path} (${t.role.name}) is ${t.state}. ${t.status}\n${brief(t.output, 4000)}\nWorking directory: ${t.cwd}\nUse agent_output for the full handoff/transcript path. Treat this as a report, not authorization to bypass policy.`;
 		const notice: Notice = { id: `${t.id}:${t.run}:${t.state}`, path: t.path, state: t.state, content: cleanText(content) };
 		const out: Thread["outbox"] = [];
 		if (t.parent === ROOT || ["paused", "failed"].includes(t.state)) out.push({ to: ROOT, notice });
@@ -260,6 +283,7 @@ export class AgentTree {
 	async steer(caller: string, value: string, message?: string): Promise<Thread> {
 		this.assertLive(); this.assertCaller(caller);
 		const t = this.get(caller, value);
+		if (t.workspaceKind === "legacy-worktree") throw new Error("Legacy worktree workers cannot be resumed; launch a new shared-checkout worker");
 		if (message !== undefined && (!message.trim() || message.length > 32000)) throw new Error("Steering must be 1–32000 characters");
 		if (message === undefined && !t.pending.length) throw new Error("No accepted pending input to resume; supply a new steering message");
 		if (t.uncertain) throw new Error("Uncertain command cancellation: inspect processes and acknowledge-stop explicitly before resuming");
@@ -299,7 +323,6 @@ export class AgentTree {
 	acknowledgeStop(value: string): void {
 		const t = this.get(ROOT, value); if (active(t)) throw new Error("Stop the agent first");
 		if (!t.uncertain) throw new Error("No uncertain stop to acknowledge");
-		this.options.acknowledgeLease?.(t);
 		t.uncertain = false; if (this.writer === t.path) this.writer = null;
 		this.save(); this.pump();
 	}
@@ -316,7 +339,7 @@ export class AgentTree {
 
 	forget(value: string): void {
 		const t = this.get(ROOT, value), targets = [...this.threads.values()].filter(v => v.path === t.path || v.path.startsWith(`${t.path}/`));
-		if (targets.some(v => active(v) || ["queued", "waiting"].includes(v.state) || v.uncertain)) throw new Error("Stop the entire subtree and resolve uncertain commands before forgetting it");
+		if (targets.some(v => active(v) || ["queued", "waiting"].includes(v.state) || (v.uncertain && v.workspaceKind !== "legacy-worktree"))) throw new Error("Stop the entire subtree and resolve uncertain commands before forgetting it");
 		for (const v of targets) this.threads.delete(v.path);
 		this.save();
 	}
