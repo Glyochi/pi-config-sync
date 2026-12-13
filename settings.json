@@ -15,9 +15,9 @@
   "enabledModels": [
     "openrouter/z-ai/glm-5.3-flash",
     "openrouter/deepseek/deepseek-v4.1-flash",
-    "openrouter/anthropic/claude-opus-5.5",
     "openrouter/openai/gpt-6-luna",
-    "openrouter/moonshotai/kimi-k3.1-pro"
+    "openrouter/moonshotai/kimi-k3.1-pro",
+    "openrouter/anthropic/claude-opus-5.5"
   ],
   "showCacheMissNotices": true,
   "modelThinkingLevels": {
