@@ -119,7 +119,10 @@ function renderSpan(raw: string, body: string): string {
 		const rendered = renderLatex(body);
 		// Inline math is a single-line surface. Leave structurally tall constructs
 		// (for example matrices) in source form rather than corrupting row layout.
-		return typeof rendered === "string" && !rendered.includes("\n") && !rendered.includes("\r") ? rendered : raw;
+		if (typeof rendered !== "string" || rendered.includes("\n") || rendered.includes("\r")) return raw;
+		// Pi's basic renderer leaves an uppercase transpose marker as ^T (and
+		// \top as ^⊤). Project either form to the conventional Unicode superscript.
+		return rendered.replace(/\^(?:T|⊤)/g, "ᵀ");
 	} catch {
 		return raw;
 	}

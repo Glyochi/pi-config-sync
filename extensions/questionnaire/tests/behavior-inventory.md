@@ -88,3 +88,5 @@ remains raw.
 - **MATH-04:** raw LaTeX in questions, labels, descriptions, values, custom drafts,
   notes, explanations, events, pending updates, results, and learning logs is never
   replaced by its display projection. A raw-LaTeX option value still grades exactly.
+- **MATH-05:** within explicit inline delimiters, transpose superscripts `^T`,
+  `^{\mathsf T}`, and `^\top` display as `ᵀ`; un-delimited text remains untouched.

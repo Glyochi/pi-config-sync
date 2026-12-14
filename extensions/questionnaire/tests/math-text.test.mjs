@@ -45,6 +45,13 @@ test("converts supported inline math and preserves non-math text", () => {
 	assert.equal(renderPlain("Rate: $12.5$ Hz"), "Rate: 12.5 Hz");
 });
 
+test("renders transpose markers as upright superscript T inside explicit inline math", () => {
+	assert.equal(renderPlain(String.raw`Column \((u_i,v_i,1)^T\)`), "Column (uᵢ,vᵢ,1)ᵀ");
+	assert.equal(renderPlain(String.raw`Column $x^{\mathsf T}$`), "Column xᵀ");
+	assert.equal(renderPlain(String.raw`Column \((u_i,v_i,1)^\top\)`), "Column (uᵢ,vᵢ,1)ᵀ");
+	assert.equal(renderPlain("(uᵢ,vᵢ,1)^T"), "(uᵢ,vᵢ,1)^T");
+});
+
 test("keeps currency, code, escaped delimiters, and display-math blocks literal", () => {
 	for (const source of ["$20", "$5.00", "$20.00", "$5 and $10", "$5-$10", "$5–$10", "$5 to $10", String.raw`\$20$`, String.raw`\$20\$`, "`$20$`", "```ts\n$20$\n```", "```tex\n$x^2$\n````", "$$x^2$$", "$$20$$", "$$\n$x^2$\n$$", "\\[\n$x^2$\n\\]", "\\[20\\]"]) {
 		assert.equal(renderPlain(source), source, source);

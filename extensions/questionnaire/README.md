@@ -42,10 +42,12 @@ grading always uses raw values.
 The conservative scanner leaves conventional currency forms and ranges (for example,
 `$20`, `$5.00`, and `$5-$10`), code spans/fences, escaped delimiters, malformed or tall
 expressions, and unsupported syntax literal. A fully paired standalone integer or
-decimal such as `$20$` or `$12.5$` is treated as math. If a paired-dollar amount is meant
-literally, escape the delimiters or place it in code. Outside applicable Markdown
-previews, display-math `$$...$$` and `\[...\]` also remains literal. Adding display-math
-rendering to plain question surfaces is outside this package's current scope.
+decimal such as `$20$` or `$12.5$` is treated as math. A transpose superscript written
+as `^T`, `^{\mathsf T}`, or `^\top` inside math delimiters displays as `ᵀ`; math text
+must be delimited with `$...$` or `\(...\)` to be projected. If a paired-dollar amount
+is meant literally, escape the delimiters or place it in code. Outside applicable
+Markdown previews, display-math `$$...$$` and `\[...\]` also remains literal. Adding
+display-math rendering to plain question surfaces is outside this package's current scope.
 
 ## Preference questionnaire
 
