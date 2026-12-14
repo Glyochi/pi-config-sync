@@ -1,6 +1,6 @@
 {
   "defaultProvider": "openrouter",
-  "defaultModel": "moonshotai/kimi-k3.1-pro",
+  "defaultModel": "openai/gpt-6-luna",
   "packages": [
     "npm:pi-config-sync@0.3.0",
     "npm:pi-web-access@0.35.0",

@@ -258,11 +258,12 @@ export default function quiz(pi: ExtensionAPI, rng: () => number = Math.random) 
 			const details = result.details as QuizResultDetails | QuizPendingDetails | undefined;
 			if (!details) {
 				const first = result.content[0];
-				return new Text(first?.type === "text" ? first.text : "", 0, 0);
+				const text = first?.type === "text" ? first.text : "";
+				return new Text(renderInlineMathText(text), 0, 0);
 			}
 			if (details.status === "pending") return new Text(theme.fg("muted", "Awaiting user response…"), 0, 0);
-			if (details.status === "cancelled") return new Text(theme.fg("warning", details.message || "Cancelled"), 0, 0);
-			if (details.status === "unavailable") return new Text(theme.fg("warning", details.message || "learn_quiz unavailable"), 0, 0);
+			if (details.status === "cancelled") return new Text(theme.fg("warning", renderInlineMathText(details.message || "Cancelled")), 0, 0);
+			if (details.status === "unavailable") return new Text(theme.fg("warning", renderInlineMathText(details.message || "learn_quiz unavailable")), 0, 0);
 			const correctSet = new Set(details.correctIndices);
 			const selectedSet = new Set(details.answers.map((a) => a.index));
 			const lines: string[] = [];

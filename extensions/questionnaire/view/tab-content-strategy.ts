@@ -194,7 +194,7 @@ export class SubmitTabStrategy implements TabContentStrategy {
 				new Text(`   ${this.config.theme.fg("muted", "→")} ${this.config.theme.fg("text", answerText)}`, 1, 0),
 			);
 			if (a.notes && a.notes.length > 0) {
-				c.addChild(new Text(this.config.theme.fg("dim", `     notes: ${a.notes}`), 1, 0));
+				c.addChild(new Text(this.config.theme.fg("dim", `     notes: ${renderInlineMathText(a.notes)}`), 1, 0));
 			}
 		}
 		// Committed global note (#182) as a review entry — pressing `n` gets visible
@@ -206,7 +206,7 @@ export class SubmitTabStrategy implements TabContentStrategy {
 		if (!state.notesVisible && globalNote && globalNote.length > 0) {
 			c.addChild(new Text(this.config.theme.fg("muted", ` ● ${t("review.note_label", REVIEW_NOTE_LABEL)}`), 1, 0));
 			c.addChild(
-				new Text(`   ${this.config.theme.fg("muted", "→")} ${this.config.theme.fg("text", globalNote)}`, 1, 0),
+				new Text(`   ${this.config.theme.fg("muted", "→")} ${this.config.theme.fg("text", renderInlineMathText(globalNote))}`, 1, 0),
 			);
 		}
 		return c;

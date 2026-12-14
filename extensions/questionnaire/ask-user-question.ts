@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { type TUI } from "@earendil-works/pi-tui";
+import { Text, type TUI } from "@earendil-works/pi-tui";
 import { runQuestionnaireSession } from "./engine/session-shell.js";
 import {
 	loadConfig,
@@ -18,7 +18,8 @@ import { type DialogUI, hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.
 import { displayLabel, t } from "./workflow/i18n-bridge.js";
 import { sentinelsToAppend } from "./workflow/row-intent.js";
 import { normalizeQuestionParams } from "./tool/normalize-params.js";
-import { buildQuestionnaireResponse, buildToolResult } from "./tool/response-envelope.js";
+import { ENVELOPE_PREFIX, ENVELOPE_SUFFIX, buildQuestionnaireResponse, buildToolResult } from "./tool/response-envelope.js";
+import { formatAnswerScalar } from "./tool/format-answer.js";
 import {
 	MAX_OPTIONS,
 	MAX_QUESTIONS,
@@ -31,6 +32,7 @@ import {
 } from "./tool/types.js";
 import { validateQuestionnaire } from "./tool/validate-questionnaire.js";
 import type { WrappingSelectItem } from "./view/components/wrapping-select.js";
+import { renderInlineMathText } from "./view/inline-math.js";
 
 function emitAskUserPromptEvent(pi: ExtensionAPI, params: QuestionParams): void {
 	const payload: AskUserPromptEventPayload = {
@@ -51,6 +53,44 @@ function emitAskUserPromptEvent(pi: ExtensionAPI, params: QuestionParams): void 
 function emitAskUserBlockedEvent(pi: ExtensionAPI, active: boolean): void {
 	const payload: AskUserBlockedEventPayload = { active };
 	pi.events.emit(ASK_USER_BLOCKED_EVENT, payload);
+}
+
+/**
+ * Post-answer TUI projection. Render the structured answer fields but leave
+ * selected Markdown previews opaque. The model-facing envelope, details, and
+ * stored LaTeX remain unchanged; cancellation/error wording also keeps its
+ * existing fallback path.
+ */
+export function renderAskUserResultText(
+	result: { content: ReadonlyArray<{ type: string; text?: string }>; details?: unknown },
+	theme: Theme,
+): Text {
+	const block = result.content.find((entry) => entry.type === "text");
+	const raw = block?.type === "text" && typeof block.text === "string" ? block.text : "";
+	const details = result.details as QuestionnaireResult | undefined;
+	let display = renderInlineMathText(raw);
+
+	if (details && !details.cancelled && !details.error && Array.isArray(details.answers)) {
+		const answers = [...details.answers].sort((a, b) => a.questionIndex - b.questionIndex);
+		const segments = answers.map((answer) => {
+			const parts = [
+				`"${renderInlineMathText(answer.question)}"="${renderInlineMathText(formatAnswerScalar(answer, "envelope"))}"`,
+			];
+			if (answer.preview && answer.preview.length > 0) parts.push(`selected preview: ${answer.preview}`);
+			if (answer.notes && answer.notes.length > 0) parts.push(`user notes: ${renderInlineMathText(answer.notes)}`);
+			return `${parts.join(". ")}.`;
+		});
+		if (details.globalNote && details.globalNote.length > 0) {
+			segments.push(`global note: ${renderInlineMathText(details.globalNote)}.`);
+		}
+		if (segments.length > 0) display = `${ENVELOPE_PREFIX} ${segments.join(" ")} ${ENVELOPE_SUFFIX}`;
+	}
+
+	const projected = display
+		.split("\n")
+		.map((line) => theme.fg("toolOutput", line))
+		.join("\n");
+	return new Text(projected, 0, 0);
 }
 
 /** Non-interactive host backstop (the reconciler normally strips the tool first). */
@@ -268,6 +308,10 @@ export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 		promptSnippet: guidance.promptSnippet ?? DEFAULT_PROMPT_SNIPPET,
 		promptGuidelines: guidance.promptGuidelines ?? DEFAULT_PROMPT_GUIDELINES,
 		parameters: QuestionParamsSchema,
+
+		renderResult(result, _options, theme) {
+			return renderAskUserResultText(result, theme);
+		},
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			// Line-terminator normalization runs once here, ahead of validation, so

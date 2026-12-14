@@ -33,17 +33,19 @@ TUI-only and sequential; `ask_user_question` retains its RPC/native-dialog fallb
 ## Inline math without changing stored data
 
 Supported inline `$...$` and `\(...\)` expressions render as terminal-friendly Unicode
-in question text, options, descriptions, quiz feedback/explanations, transcript
-renderers, and applicable native-dialog prompts. Rendering is a **display projection
-only**. Raw LaTeX questions, labels, option values, drafts, notes, explanations, events,
-results, and Obsidian logs are not rewritten, and grading always uses raw values.
+in question text, options, descriptions, answer-review summaries, quiz feedback and
+explanations, post-answer result renderers, and applicable native-dialog prompts.
+Rendering is a **display projection only**. Raw LaTeX questions, labels, option values,
+drafts, notes, explanations, events, results, and Obsidian logs are not rewritten, and
+grading always uses raw values.
 
-The conservative scanner leaves currency, code spans/fences, escaped delimiters,
-malformed or tall expressions, and unsupported syntax literal. Outside applicable
-Markdown previews, display-math `$$...$$` and `\[...\]` also remains literal. Adding
-display-math rendering to plain question surfaces is outside this package's current
-scope. A multi-character bare number such as `$20$` is intentionally not inferred as
-math; use `\(20\)` when explicit math delimiters are desired.
+The conservative scanner leaves conventional currency forms and ranges (for example,
+`$20`, `$5.00`, and `$5-$10`), code spans/fences, escaped delimiters, malformed or tall
+expressions, and unsupported syntax literal. A fully paired standalone integer or
+decimal such as `$20$` or `$12.5$` is treated as math. If a paired-dollar amount is meant
+literally, escape the delimiters or place it in code. Outside applicable Markdown
+previews, display-math `$$...$$` and `\[...\]` also remains literal. Adding display-math
+rendering to plain question surfaces is outside this package's current scope.
 
 ## Preference questionnaire
 

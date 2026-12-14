@@ -41,10 +41,12 @@ test("converts supported inline math and preserves non-math text", () => {
 	assert.equal(renderPlain("Function $f(x)$"), "Function f(x)");
 	assert.equal(renderPlain("Inline \\(x^2\\)"), "Inline x²");
 	assert.equal(renderPlain("$\\frac{1}{2}$"), "1/2");
+	assert.equal(renderPlain("Disparity: $20$ pixels"), "Disparity: 20 pixels");
+	assert.equal(renderPlain("Rate: $12.5$ Hz"), "Rate: 12.5 Hz");
 });
 
 test("keeps currency, code, escaped delimiters, and display-math blocks literal", () => {
-	for (const source of ["$5", "$5.00", "$5 and $10", "$5-$10", String.raw`\$x^2$`, "`$x^2$`", "```ts\n$x^2$\n```", "```tex\n$x^2$\n````", "$$x^2$$", "$$\n$x^2$\n$$", "\\[\n$x^2$\n\\]"]) {
+	for (const source of ["$20", "$5.00", "$20.00", "$5 and $10", "$5-$10", "$5–$10", "$5 to $10", String.raw`\$20$`, String.raw`\$20\$`, "`$20$`", "```ts\n$20$\n```", "```tex\n$x^2$\n````", "$$x^2$$", "$$20$$", "$$\n$x^2$\n$$", "\\[\n$x^2$\n\\]", "\\[20\\]"]) {
 		assert.equal(renderPlain(source), source, source);
 	}
 	const backslashBeforeCloser = "`$x^2$" + "\\" + "`";
@@ -86,7 +88,9 @@ test("question heading uses the display formatter without changing question data
 
 test("submit answer summary displays inline math without mutating the answer", () => {
 	const rawAnswer = "Computed value: $x^2$";
-	const answer = { kind: "option", answer: rawAnswer };
+	const rawNotes = String.raw`Note: \(y^2\)`;
+	const rawGlobalNote = String.raw`Global: $z^2$`;
+	const answer = { kind: "option", answer: rawAnswer, notes: rawNotes };
 	const question = { question: "Compute x squared", header: "Result", options: [] };
 	const strategy = new SubmitTabStrategy({
 		theme: { fg: (_color, text) => text, bold: (text) => text },
@@ -94,10 +98,14 @@ test("submit answer summary displays inline math without mutating the answer", (
 		submitPicker: undefined,
 		notesInput: new tuiModule.Text("", 0, 0),
 	});
-	const state = { answers: new Map([[0, answer]]), notesByTab: new Map(), notesVisible: false };
+	const state = { answers: new Map([[0, answer]]), notesByTab: new Map([[1, rawGlobalNote]]), notesVisible: false };
 	const rendered = stripped(strategy.bodyComponent(state).render(60).join("\n"));
 	assert.match(rendered, /Computed value: x²/);
+	assert.match(rendered, /notes: Note: y²/);
+	assert.match(rendered, /Global: z²/);
 	assert.equal(state.answers.get(0).answer, rawAnswer);
+	assert.equal(state.answers.get(0).notes, rawNotes);
+	assert.equal(state.notesByTab.get(1), rawGlobalNote);
 });
 
 test("single- and multi-select rows display math while retaining raw option values and safe widths", () => {
@@ -109,13 +117,13 @@ test("single- and multi-select rows display math while retaining raw option valu
 		bold: (text) => text,
 	};
 	const options = [
-		{ kind: "option", label: "Answer $x^2$", description: "Use $f(x)$ here." },
+		{ kind: "option", label: "Answer $20$ pixels", description: "Use $0.5$ and $f(x)$ here." },
 		{ kind: "option", label: "Cost $5 and $10", description: "Literal currency." },
 	];
 	const single = new WrappingSelect(options, 4, theme);
 	const singleLines = single.render(40);
-	assert.match(stripped(singleLines.join("\n")), /Answer x²/);
-	assert.match(stripped(singleLines.join("\n")), /Use f\(x\) here/);
+	assert.match(stripped(singleLines.join("\n")), /Answer 20 pixels/);
+	assert.match(stripped(singleLines.join("\n")), /Use 0\.5 and f\(x\) here/);
 	assert.match(stripped(singleLines.join("\n")), /Cost \$5 and \$10/);
 	for (const width of [12, 40]) {
 		const lines = single.render(width);
@@ -133,8 +141,8 @@ test("single- and multi-select rows display math while retaining raw option valu
 		nextLabel: "Next",
 	});
 	const multiLines = multi.render(40);
-	assert.match(stripped(multiLines.join("\n")), /Answer x²/);
-	assert.match(stripped(multiLines.join("\n")), /Use f\(x\) here/);
+	assert.match(stripped(multiLines.join("\n")), /Answer 20 pixels/);
+	assert.match(stripped(multiLines.join("\n")), /Use 0\.5 and f\(x\) here/);
 	assert.match(stripped(multiLines.join("\n")), /Cost \$5 and \$10/);
 	for (const width of [12, 40]) {
 		const lines = multi.render(width);
@@ -147,13 +155,13 @@ test("single- and multi-select rows display math while retaining raw option valu
 });
 
 test("selection actions still return raw LaTeX labels", () => {
-	const rawLabel = "$x^2$";
+	const rawLabel = "$20$ pixels";
 	const state = {
 		currentTab: 0, optionIndex: 0, inputMode: false, notesVisible: false,
 		answers: new Map(), multiSelectChecked: new Set(), customDraftsByTab: new Map(),
 		notesByTab: new Map(), submitChoiceIndex: 0, notesDraft: "", collapsed: false,
 	};
-	const question = { question: "Pick $x^2$?", options: [{ label: rawLabel, description: "Equation" }], multiSelect: false };
+	const question = { question: "Pick $20$ pixels?", options: [{ label: rawLabel, description: "Equation" }], multiSelect: false };
 	const item = { kind: "option", optionId: "question:0:option:0", label: rawLabel, description: "Equation" };
 	const action = routeKey("enter", state, {
 		keybindings: { matches: (data, name) => data === "enter" && ["tui.select.confirm", "tui.input.submit"].includes(name) },
@@ -161,7 +169,7 @@ test("selection actions still return raw LaTeX labels", () => {
 		canMoveInputUp: false, canMoveInputDown: false, collapseKey: "off",
 	});
 	assert.equal(action.kind, "confirm");
-	assert.equal(action.answer.question, "Pick $x^2$?");
+	assert.equal(action.answer.question, "Pick $20$ pixels?");
 	assert.equal(action.answer.answer, rawLabel);
 });
 

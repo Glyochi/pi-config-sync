@@ -2,8 +2,9 @@
 
 This inventory is authored against the unmodified `ask_user_question` and
 `learn_quiz` implementations. The same fixtures run against current, candidate,
-and final targets. Only `MATH-*` intentionally changes behavior: inline math in
-quiz display surfaces becomes Unicode while stored/results data remains raw.
+and final targets. Only `MATH-*` intentionally changes behavior: supported inline math
+in both tools' user-visible display surfaces becomes Unicode while stored/results data
+remains raw.
 
 ## Public contracts
 
@@ -75,13 +76,15 @@ quiz display surfaces becomes Unicode while stored/results data remains raw.
 
 - **RENDER-01:** fixed themes and terminal dimensions produce width-bounded output
   before and after significant keys, including resize and feedback.
-- **MATH-01:** existing preference inline `$...$` and `\(...\)` rendering remains
-  unchanged in terminal and applicable native-dialog text.
-- **MATH-02:** quiz question/details/options/descriptions/feedback/explanations /
-  transcript renderers gain inline Unicode display for single- and multi-select.
-- **MATH-03:** currency, code spans/fences, escaped delimiters, malformed/tall math,
-  and display `$$...$$` / `\[...\]` shielding remain unchanged outside Markdown
-  previews. Display-math rendering on plain surfaces is out of scope.
+- **MATH-01:** preference questions, option selections, answer reviews/results, and
+  applicable native-dialog prompts display supported inline math while answers remain raw.
+- **MATH-02:** quiz question/details/options/descriptions/feedback/explanations and
+  result renderers display supported inline math for single- and multi-select.
+- **MATH-03:** fully paired standalone integer/decimal tokens such as `$20$` render as
+  math; unmatched currency and ranges (for example, `$20`, `$5.00`, `$5-$10`, `$5–$10`,
+  and `$5 to $10`), code spans/fences, escaped delimiters, malformed/tall math, and
+  display `$$...$$` / `\[...\]` remain literal outside Markdown previews. Display-math
+  rendering on plain surfaces is out of scope.
 - **MATH-04:** raw LaTeX in questions, labels, descriptions, values, custom drafts,
   notes, explanations, events, pending updates, results, and learning logs is never
   replaced by its display projection. A raw-LaTeX option value still grades exactly.

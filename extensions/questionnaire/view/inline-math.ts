@@ -11,6 +11,7 @@ import { renderLatex } from "@earendil-works/pi-tui";
 const MATH_COMMAND_RE = /\\[A-Za-z]+/;
 const MATH_OPERATOR_RE = /[=<>+*/^_±−×÷≤≥≠≈∈→⇒∞∫∑√-]/u;
 const SINGLE_ATOM_RE = /^(?:\\[A-Za-z]+|[\p{L}\p{N}\p{Sm}\p{So}])$/u;
+const BARE_NUMERIC_ATOM_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/u;
 const OPEN_TO_CLOSE: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
 const CLOSE_TO_OPEN: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
@@ -110,7 +111,7 @@ function hasBalancedGrouping(body: string): boolean {
 
 function looksLikeMath(body: string): boolean {
 	if (!body || /^\s|\s$/.test(body)) return false;
-	return MATH_COMMAND_RE.test(body) || MATH_OPERATOR_RE.test(body) || SINGLE_ATOM_RE.test(body) || hasBalancedGrouping(body);
+	return MATH_COMMAND_RE.test(body) || MATH_OPERATOR_RE.test(body) || SINGLE_ATOM_RE.test(body) || BARE_NUMERIC_ATOM_RE.test(body) || hasBalancedGrouping(body);
 }
 
 function renderSpan(raw: string, body: string): string {
@@ -127,7 +128,8 @@ function renderSpan(raw: string, body: string): string {
 /**
  * Render supported inline math in ordinary text without changing its stored
  * source. `$...$` uses a conservative math cue to avoid treating currency and
- * prose as formulas; `\\(...\\)` is explicit. Display math and matched code
+ * prose as formulas, while a fully paired standalone integer/decimal is treated
+ * as explicit math; `\\(...\\)` is explicit. Display math and matched code
  * spans are opaque, so callers can keep using the existing Markdown preview for
  * tall equations.
  */
