@@ -13,7 +13,7 @@ const waitFor = async condition => { for(let i=0;i<200&&!condition();i++) await 
 
 // Main and retained children use real AgentSession + the same public hook.
 async function fixture(t, script, mode, opts={}) {
-  const f=await setup(t,script,false,opts);
+  const f=await setup(t,script,false,{...opts,disableChildCompaction:mode==='child'});
   if(mode==='child') return {...f, run:()=>f.driver.run([...f.thread.pending]), messages:()=>f.driver.transcript(), abort:()=>f.controller.abort()};
   f.driver.dispose();
   const rootRetry=JSON.parse(readFileSync(new URL('../../../settings.json',import.meta.url),'utf8')).retry;

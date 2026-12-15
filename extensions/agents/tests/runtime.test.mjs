@@ -18,6 +18,12 @@ test('real SDK child has native persistent input, repository/global instructions
   assert.throws(()=>readFileSync(join(f.dir,'extension-ran')));
   assert.deepEqual(f.requests[0].messages.filter(m=>m.role==='system').flatMap(m=>m.toolsAdded??[]).map(t=>t.name).sort(),['find','grep','ls','read']);
 });
+test('managed child uses native compaction defaults independently of the main profile',async t=>{
+  const f=await setup(t,()=>assistant([{type:'text',text:'child default compaction'}]));
+  assert.equal(JSON.parse(readFileSync(join(f.agentDir,'settings.json'),'utf8')).compaction.enabled,false);
+  assert.equal(f.childSettingsManagers.length,1);
+  assert.deepEqual(f.childSettingsManagers[0].getCompactionSettings(f.model),{enabled:true,reserveTokens:16384,keepRecentTokens:20000});
+});
 test('child approval-required calls fail closed before file access; no interactive UI', async t=>{
   const f=await setup(t,(_ctx,n)=>n===1?assistant([{type:'toolCall',id:'private',name:'read',arguments:{path:'source.txt'}}],'toolUse'):assistant([{type:'text',text:'blocked'}]));
   f.setPolicy(()=>({kind:'ask',reason:'fixture approval required'}));await f.driver.run([...f.thread.pending]);

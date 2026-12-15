@@ -26,6 +26,8 @@ export interface RuntimeOptions {
 	modelRuntime?: () => Promise<ModelRuntime>;
 	/** Test-only native backoff acceleration; production uses 2s / 60s. */
 	retryDelayMs?: number;
+	/** Test-only observation of the in-memory manager created for a child session. */
+	onChildSettingsCreated?: (settings: SettingsManager) => void;
 }
 export function createRuntime(options: RuntimeOptions) {
 	let modelRuntimePromise: Promise<ModelRuntime> | undefined;
@@ -81,7 +83,8 @@ export function createRuntime(options: RuntimeOptions) {
 			if (t.leaf) sm.branch(t.leaf); else sm.resetLeaf();
 			const consumed = new Set(sm.getBranch().flatMap((e: any) => e.type === "custom_message" && e.customType === INPUT && Array.isArray(e.details?.ids) ? e.details.ids : []));
 			events.consumed(t.pending.filter(p => consumed.has(p.id)).map(p => p.id), sm.getLeafId());
-			const settings = SettingsManager.inMemory({ packages: [], extensions: [], cacheWarming: "off", compaction: { enabled: false }, retry: { enabled: true, maxRetries: Number.MAX_SAFE_INTEGER, baseDelayMs: options.retryDelayMs ?? 2000, maxAgentDelayMs: options.retryDelayMs ?? 60000, provider: { maxRetries: 0 } }, steeringMode: "all", followUpMode: "all" }, { projectTrusted: false });
+			const settings = SettingsManager.inMemory({ packages: [], extensions: [], cacheWarming: "off", retry: { enabled: true, maxRetries: Number.MAX_SAFE_INTEGER, baseDelayMs: options.retryDelayMs ?? 2000, maxAgentDelayMs: options.retryDelayMs ?? 60000, provider: { maxRetries: 0 } }, steeringMode: "all", followUpMode: "all" }, { projectTrusted: false });
+			options.onChildSettingsCreated?.(settings);
 			const controls = options.controls(t.path).filter(tool => t.role.tools.includes(tool.name));
 			const web = options.webTools(t).filter(tool => t.role.tools.includes(tool.name));
 			const tools = [...READ_TOOLS, ...WRITES, ...CONTROLS].filter(name => t.role.tools.includes(name));

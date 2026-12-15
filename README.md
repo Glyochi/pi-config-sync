@@ -22,8 +22,10 @@ The helper implementation is local; neither upstream subagent package is loaded.
 
 - Current model/provider/scope/thinking overrides, theme, fullscreen UI, hidden
   thinking, and cache notices are preserved. Native optional integrations are not
-  disabled or configured with new servers. Automatic compaction remains disabled
-  by the current user setting; queued follow-ups use `all`.
+  disabled or configured with new servers. Automatic compaction is enabled for
+  main sessions via the profile (reserve 16,384; keep recent 20,000); managed
+  helpers use Pi defaults independently of that profile flag. Queued follow-ups
+  use `all`.
 - Alt+X interrupts main; `/abort` is the typed fallback. Independent helpers use
   `/agents stop <path>` (or pause on process shutdown). Alt+J/K scroll half pages.
 - Ctrl+G opens the configured Neovim external editor (`externalEditor: "nvim"`)

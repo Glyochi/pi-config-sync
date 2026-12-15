@@ -48,7 +48,7 @@ test('fresh and reloaded resource surfaces retain the normal main agent and cons
   assert.ok(settings.packages.every(p => !p.includes('rpiv-ask-user-question')));
   assert.ok(settings.packages.every(p => !/pi-subagents|pi-toggle-skills/.test(p)));
   assert.ok(settings.packages.includes('npm:pi-nvim@0.2.5'));
-  assert.equal(settings.compaction.enabled, false);
+  assert.equal(settings.compaction.enabled, true);
   assert.equal(settings.followUpMode, 'all');
   const loader = new sdk.DefaultResourceLoader({ cwd, agentDir: root, settingsManager: sdk.SettingsManager.inMemory(settings), noContextFiles: true });
   for (let pass = 0; pass < 2; pass++) {

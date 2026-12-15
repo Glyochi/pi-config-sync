@@ -78,8 +78,10 @@ configuration, permission, clear plan/billing exclusion and hard-cap evidence wi
 over transient-looking wrappers. Other generic/ambiguous usage-quota errors stop.
 Original diagnostics and partial failed responses remain in native history;
 normalized diagnostics are labeled as verbatim assistant text. Context overflow
-remains on Pi's native compaction path (child compaction stays disabled). Native
-retry attempt/delay and recovery appear in activity.
+and compaction remain on Pi's native path. Managed child sessions use Pi's
+compaction defaults (enabled; reserve 16,384; keep recent 20,000) independently of
+the main profile's `compaction.enabled` flag. Native retry attempt/delay and
+recovery appear in activity.
 
 Backoff still occupies the active-child slot and any writer ownership. Explicit stop
 cancels native backoff/requests, not arbitrary external processes; uncertain shell

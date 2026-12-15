@@ -130,6 +130,7 @@ automatic Scout routing.
   error outcomes, and one terminal notification. Failed attempts are not silently
   trimmed and session history can grow during prolonged outages. Stop/abort/crash
   never automatically restarts work. Install changes require `/reload` or restart.
+- **Child compaction defaults.** Managed children use Pi's native compaction defaults (enabled, reserve 16,384, keep recent 20,000) independently of the main profile's `compaction.enabled` flag. Each child compacts its own session; this does not mutate the main session.
 - **Conservative failure.** Stop is cooperative, not guaranteed process termination.
   Uncertain writers retain ownership until operator inspection and explicit
   acknowledgment. Never auto-acknowledge or remove live/foreign leases. Persistence

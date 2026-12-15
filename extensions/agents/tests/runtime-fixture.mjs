@@ -10,6 +10,7 @@ const ai=await import(pathToFileURL(packageEntry('@earendil-works/pi-ai')).href)
 export const assistant=(content,stopReason='stop')=>({role:'assistant',content,api:'openai-completions',provider:'agents-fixture',model:'test',stopReason,timestamp:Date.now(),usage:{input:10,output:2,cacheRead:0,cacheWrite:0,totalTokens:12,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
 export async function setup(t, script, writer=false, fixtureOptions={}) {
   const dir=mkdtempSync(join(tmpdir(),'pi-agents-sdk-')), main=join(dir,'main'), agentDir=join(dir,'agent'); mkdirSync(main); mkdirSync(agentDir);
+  writeFileSync(join(agentDir,'settings.json'),JSON.stringify({compaction:{enabled:false}}));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   writeFileSync(join(main,'AGENTS.md'),'FIXTURE_REPO_RULE: Preserve repository requirements.\n');
   writeFileSync(join(agentDir,'AGENTS.md'),'FIXTURE_GLOBAL_RULE: Obey global policy.\n');
@@ -51,10 +52,11 @@ export async function setup(t, script, writer=false, fixtureOptions={}) {
   const thread={id:'fixture',path:'/root/job',parent:'/root',role,model:'agents-fixture/test',thinking:'off',cwd,base,branch:null,commonDir:null,workspaceKind:writer?'shared':undefined,sessionFile:'',leaf:null,state:'starting',task:'fixture assignment',status:'',output:'',pending:[{id:'task-1',text:'fixture assignment',kind:'task'}],run:1,createdAt:1,updatedAt:1,inputTokens:0,outputTokens:0,cost:0,uncertain:false};
   const calls=[],activities=[],events={consumed(ids,leaf){calls.push(...ids);thread.pending=thread.pending.filter(p=>!ids.includes(p.id));thread.leaf=leaf;},checkpoint(leaf){thread.leaf=leaf;},activity(v){activities.push(v);},message(){},uncertain(){thread.uncertain=true;}};
   let policy=()=>({kind:'allow'});
-  const runner=createRuntime({agentDir,mainCwd:main,rootSessionFile:root.getSessionFile(),rootId:root.getSessionId(),context:()=>ctx,controls:()=>[],policy:(...args)=>policy(...args),paused:()=>false,webTools:()=>[],modelRuntime:async()=>runtime,retryDelayMs:fixtureOptions.production ? undefined : fixtureOptions.delay ?? 1});
+  const childSettingsManagers=[];
+  const runner=createRuntime({agentDir,mainCwd:main,rootSessionFile:root.getSessionFile(),rootId:root.getSessionId(),context:()=>ctx,controls:()=>[],policy:(...args)=>policy(...args),paused:()=>false,webTools:()=>[],modelRuntime:async()=>runtime,retryDelayMs:fixtureOptions.production ? undefined : fixtureOptions.delay ?? 1,onChildSettingsCreated:settings=>{childSettingsManagers.push(settings);if(fixtureOptions.disableChildCompaction)settings.setCompactionEnabled(false)}});
   Object.assign(thread,await runner.prepare(thread,[{role:'system',content:'DO_NOT_INHERIT_SYSTEM'},{role:'user',content:'INHERITED_QUESTION',timestamp:1}]));
   const controller=new AbortController();
   const driver=await runner.open(thread,events,controller.signal);
   t.after(()=>driver.dispose());
-  return {dir,main,cwd,agentDir,runtime,model,root,ctx,thread,runner,driver,requests,calls,activities,controller,events,setPolicy(p){policy=p;}};
+  return {dir,main,cwd,agentDir,runtime,model,root,childSettingsManagers,ctx,thread,runner,driver,requests,calls,activities,controller,events,setPolicy(p){policy=p;}};
 }
